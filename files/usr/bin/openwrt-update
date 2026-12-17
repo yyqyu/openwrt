@@ -1,0 +1,85 @@
+#!/bin/sh
+# 在线更新固件：从本仓库 GitHub Releases 拉取最新固件，SHA256 强校验后 sysupgrade。
+# 用法：
+#   openwrt-update          检查并执行更新（保留配置）
+#   openwrt-update --check   仅检查是否有新版本，不安装
+#   openwrt-update --force   忽略版本比较，强制重装当前最新（保留配置）
+#
+# 依赖：curl、jq、sha256sum（均已在固件中内置）
+# 仓库地址由编译时写入 /etc/openwrt-update.repo（格式 owner/repo）
+
+REPO_FILE="/etc/openwrt-update.repo"
+TMPDIR="/tmp/openwrt-update"
+LOG_TAG="openwrt-update"
+
+log() { logger -t "$LOG_TAG" "$*"; echo "$*"; }
+
+die() { log "错误：$*"; exit 1; }
+
+[ -f "$REPO_FILE" ] || die "缺少 $REPO_FILE，请确认固件为本项目编译"
+REPO=$(cat "$REPO_FILE")
+case "$REPO" in
+    */*) ;;
+    *) die "$REPO_FILE 内容非法（应为 owner/repo）：$REPO" ;;
+esac
+
+MODE="${1:-}"
+CHECK_ONLY=0
+FORCE=0
+[ "$MODE" = "--check" ] && CHECK_ONLY=1
+[ "$MODE" = "--force" ] && FORCE=1
+
+command -v curl >/dev/null || die "缺少 curl"
+command -v jq >/dev/null || die "缺少 jq"
+
+API="https://api.github.com/repos/${REPO}/releases/latest"
+log "查询最新版本：$API"
+
+rm -rf "$TMPDIR"; mkdir -p "$TMPDIR" || die "无法创建 $TMPDIR"
+curl -fsSL --connect-timeout 15 --retry 2 "$API" -o "$TMPDIR/release.json" || die "无法访问 GitHub Releases API（检查网络或仓库是否为公开）"
+
+TAG=$(jq -r '.tag_name // empty' "$TMPDIR/release.json")
+[ -n "$TAG" ] || die "未找到 tag_name"
+
+# 定位固件与校验文件（兼容 combined / combined-efi 两种命名）
+FW_URL=$(jq -r '.assets[]?.browser_download_url | select(test("squashfs-combined.*\\.img\\.gz$"))' "$TMPDIR/release.json" | head -n1)
+SUM_URL=$(jq -r '.assets[]?.browser_download_url | select(test("sha256sums"))' "$TMPDIR/release.json" | head -n1)
+[ -n "$FW_URL" ] || die "Release 中未找到 squashfs-combined*.img.gz 固件"
+[ -n "$SUM_URL" ] || die "Release 中未找到 sha256sums 校验文件"
+
+FW_NAME="${FW_URL##*/}"
+SUM_NAME="${SUM_URL##*/}"
+
+# 当前固件版本（由 workflow 编译时写入 /etc/firmware-version）
+CUR=$(cat /etc/firmware-version 2>/dev/null)
+[ -n "$CUR" ] || CUR="unknown"
+
+log "当前版本：$CUR"
+log "最新版本：$TAG"
+log "固件文件：$FW_NAME"
+
+if [ "$CHECK_ONLY" -eq 1 ]; then
+    if [ "$CUR" = "$TAG" ] && [ "$FORCE" -eq 0 ]; then
+        log "已是最新版本，无需更新。（--check 模式）"
+    else
+        log "发现新版本，可执行 openwrt-update 更新。"
+    fi
+    exit 0
+fi
+
+if [ "$CUR" = "$TAG" ] && [ "$FORCE" -eq 0 ]; then
+    log "已是最新版本，无需更新。如需强制重装执行：openwrt-update --force"
+    exit 0
+fi
+
+log "下载固件与校验文件..."
+curl -fsSL --retry 2 "$FW_URL" -o "$TMPDIR/$FW_NAME" || die "固件下载失败"
+curl -fsSL --retry 2 "$SUM_URL" -o "$TMPDIR/$SUM_NAME" || die "校验文件下载失败"
+
+log "校验 SHA256..."
+( cd "$TMPDIR" && grep " ${FW_NAME}\$" "$SUM_NAME" | sha256sum -c - ) || die "SHA256 校验失败，已中止升级"
+
+log "校验通过，3 秒后开始升级（保留配置）..."
+sleep 3
+sync
+sysupgrade -k "$TMPDIR/$FW_NAME" || die "sysupgrade 执行失败"

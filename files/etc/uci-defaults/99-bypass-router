@@ -1,0 +1,27 @@
+#!/bin/sh
+# 旁路由初始化：仅在首次启动时执行一次（执行后 uci-defaults 会自动删除本文件）
+# 默认把 LAN 设为静态 IP 192.168.2.2，网关/DNS 指向主路由 192.168.1.1，并关闭 DHCP。
+# 刷机后如需改网段/地址，编辑本文件顶部的三个变量再重新编译，或首次开机后进 LuCI 改。
+
+LAN_IP="192.168.2.2"
+LAN_MASK="255.255.255.0"
+MAIN_ROUTER="192.168.1.1"
+
+uci -q batch <<-EOF
+	set network.lan.proto='static'
+	set network.lan.ipaddr='$LAN_IP'
+	set network.lan.netmask='$LAN_MASK'
+	set network.lan.gateway='$MAIN_ROUTER'
+	set network.lan.dns='$MAIN_ROUTER'
+	delete network.lan.ip6assign
+	set network.lan.delegate='0'
+	set dhcp.lan.ignore='1'
+	delete dhcp.lan.ra
+	delete dhcp.lan.dhcpv6
+	delete dhcp.lan.ndp
+	commit network
+	commit dhcp
+EOF
+
+# 首次启动后由 uci-defaults 机制自动清理，无需手动 rm
+exit 0

@@ -1,0 +1,35 @@
+<%+header%>
+<div class="cbi-map">
+	<h2 name="content"><%:在线更新固件%></h2>
+	<div class="cbi-section">
+		<table class="cbi-section-table">
+			<tr><td width="35%"><%:当前固件版本%></td><td><strong><%=cur%></strong></td></tr>
+			<tr><td><%:更新源仓库%></td><td><code><%=repo%></code></td></tr>
+			<tr><td><%:更新状态%></td><td><% if updating then %><span class="label warning"><%:正在更新中，请勿断电%></span><% else %><span class="label success"><%:空闲%></span><% end %></td></tr>
+		</table>
+	</div>
+	<div class="cbi-section">
+		<p><button class="btn" id="btn-check"><%:检查新版本%></button></p>
+		<pre id="check-out" style="white-space:pre-wrap;font-size:12px;"></pre>
+		<% if not updating then %>
+		<p><button class="btn btn-danger" id="btn-update"><%:立即更新（保留配置）%></button></p>
+		<% end %>
+		<p id="update-msg" style="color:#c00;"></p>
+	</div>
+</div>
+<script type="text/javascript">
+(function(){
+	var base = '<%=luci.dispatcher.build_url("admin/system/openwrt-update")%>';
+	document.getElementById('btn-check').onclick = function(){
+		var o = document.getElementById('check-out'); o.textContent = '检查中...';
+		fetch(base + '/check').then(function(r){return r.text()}).then(function(t){o.textContent = t});
+	};
+	var u = document.getElementById('btn-update');
+	if (u) u.onclick = function(){
+		if (!confirm('确定从 GitHub Releases 下载最新固件并升级？将保留当前配置，升级过程中请勿断电。')) return;
+		var m = document.getElementById('update-msg'); m.textContent = '已启动，页面稍后可能断开，请等待设备重启后重新登录。';
+		fetch(base + '/do').then(function(r){return r.json()}).catch(function(){});
+	};
+})();
+</script>
+<%+footer%>
