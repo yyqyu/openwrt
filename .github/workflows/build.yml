@@ -55,23 +55,19 @@ jobs:
           PW_PKG=$(remote_head 'https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git' 'refs/heads/main')
           PW_LUCI=$(remote_head 'https://github.com/Openwrt-Passwall/openwrt-passwall.git' 'refs/heads/main')
           KENZO=$(remote_head 'https://github.com/kenzok8/openwrt-packages.git' 'HEAD')
-          OL=$(remote_head 'https://github.com/OpenListTeam/OpenList-OpenWRT.git' 'HEAD')
-          GOLANG=$(remote_head 'https://github.com/OpenListTeam/packages_lang_golang.git' 'refs/heads/27.x')
           LOCAL=$(git rev-parse HEAD)
 
           # 任一源抓取失败用 NA 占位，避免误判为“有更新”
+          # 注：OpenList / adguardhome / cloudflared 均用 25.12 官方源，其更新随 OW 一起被捕获，无需单独追踪
           PW_PKG=${PW_PKG:-NA}; PW_LUCI=${PW_LUCI:-NA}; KENZO=${KENZO:-NA}
-          OL=${OL:-NA}; GOLANG=${GOLANG:-NA}
 
-          FP=$(printf '%s' "$OW$PW_PKG$PW_LUCI$KENZO$OL$GOLANG$LOCAL" | sha256sum | cut -c1-12)
+          FP=$(printf '%s' "$OW$PW_PKG$PW_LUCI$KENZO$LOCAL" | sha256sum | cut -c1-12)
           echo "fp=$FP" >> "$GITHUB_OUTPUT"
           echo "== 版本指纹 $FP =="
           echo "OpenWrt:      ${OW:0:12}"
           echo "Passwall-pkg: ${PW_PKG:0:12}"
           echo "Passwall-luci:${PW_LUCI:0:12}"
           echo "kenzok8:      ${KENZO:0:12}"
-          echo "OpenList:     ${OL:0:12}"
-          echo "Go1.27 feed:  ${GOLANG:0:12}"
           echo "本仓库配置:    ${LOCAL:0:12}"
 
       - name: 读取上次发布指纹并决定是否编译
@@ -188,7 +184,7 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: 清理冲突、接入 OpenList、写入版本（diy-part2）
+      - name: 写入版本信息（diy-part2）
         working-directory: openwrt
         env:
           FW_VERSION: ${{ needs.check.outputs.tag }}
@@ -203,13 +199,20 @@ jobs:
           sed -i 's/^CONFIG_TARGET_KERNEL_PARTSIZE=.*/CONFIG_TARGET_KERNEL_PARTSIZE=32/' .config
           make defconfig
           echo "==== 关键包确认 ===="
+          MISSING=""
           for p in luci uhttpd uhttpd-mod-ubus uhttpd-mod-ucode luci-ssl-openssl \
                    luci-app-passwall luci-app-istorex luci-app-openlist frpc luci-app-frpc \
                    cloudflared luci-app-cloudflared adguardhome luci-app-adguardhome \
                    luci-theme-liquid luci-app-wechatpush; do
-            grep -q "CONFIG_PACKAGE_${p}=y" .config && echo "[OK] $p" || echo "[缺失] $p"
+            grep -q "CONFIG_PACKAGE_${p}=y" .config && echo "[OK] $p" || { echo "[缺失] $p"; MISSING="$MISSING $p"; }
           done
           grep -q '^CONFIG_CCACHE=y' .config && echo "[OK] ccache 已启用" || echo "[缺失] ccache 未启用"
+          # 关键包缺失就直接失败，避免编出空壳固件还发 Release（曾踩过：rootfs 只有 5.3MB 却成功发版）
+          if [ -n "$MISSING" ]; then
+            echo "::error::以下关键包未进入配置，终止编译：$MISSING"
+            echo "::error::多因 feeds 依赖断裂或 CONFIG 符号名不匹配，检查 diy-part2.sh 是否删了官方源、.config 符号是否与 Makefile 一致"
+            exit 1
+          fi
 
       - name: 下载依赖（安静模式，失败再详细重试）
         working-directory: openwrt
