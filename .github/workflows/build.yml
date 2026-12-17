@@ -1,24 +1,120 @@
 name: Build OpenWrt x86_64 旁路由
 
-# 触发方式：手动、每周日 03:00 UTC（北京时间 11:00）、或推送 tag
+# 触发方式：
+# - 每周一 03:00 UTC（北京时间周一 11:00）自动检查上游是否更新，有更新才编译
+# - 手动 Run workflow（可勾选 force 强制编译并发布）
+# - 推送 v* tag（强制编译并发布）
 on:
   workflow_dispatch:
+    inputs:
+      force:
+        description: '强制编译并发布（忽略“无更新则跳过”）'
+        type: boolean
+        required: false
+        default: false
   schedule:
-    - cron: '0 3 * * 0'
+    - cron: '0 3 * * 1'
   push:
     tags:
       - 'v*'
 
 permissions:
   contents: write
+  actions: write
 
 env:
   REPO_URL: https://github.com/openwrt/openwrt.git
   REPO_BRANCH: openwrt-25.12
   TZ: Asia/Shanghai
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 2G
 
 jobs:
+  # ---------- 阶段 1：检查上游是否有更新，决定是否编译 ----------
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      skip: ${{ steps.decide.outputs.skip }}
+      fp: ${{ steps.decide.outputs.fp }}
+      tag: ${{ steps.decide.outputs.tag }}
+    steps:
+      - name: 检出本仓库（用于计算本地配置指纹）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 计算上游版本指纹
+        id: fp
+        run: |
+          set -euo pipefail
+          remote_head() {
+            git ls-remote "$1" "$2" 2>/dev/null | awk 'NR==1{print $1}'
+          }
+          OW=$(remote_head "$REPO_URL" "refs/heads/$REPO_BRANCH")
+          [ -n "$OW" ] || { echo "::error::无法获取 OpenWrt 源码 HEAD"; exit 1; }
+          PW_PKG=$(remote_head 'https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git' 'refs/heads/main')
+          PW_LUCI=$(remote_head 'https://github.com/Openwrt-Passwall/openwrt-passwall.git' 'refs/heads/main')
+          KENZO=$(remote_head 'https://github.com/kenzok8/openwrt-packages.git' 'HEAD')
+          OL=$(remote_head 'https://github.com/OpenListTeam/OpenList-OpenWRT.git' 'HEAD')
+          GOLANG=$(remote_head 'https://github.com/OpenListTeam/packages_lang_golang.git' 'refs/heads/27.x')
+          LOCAL=$(git rev-parse HEAD)
+
+          # 任一源抓取失败用 NA 占位，避免误判为“有更新”
+          PW_PKG=${PW_PKG:-NA}; PW_LUCI=${PW_LUCI:-NA}; KENZO=${KENZO:-NA}
+          OL=${OL:-NA}; GOLANG=${GOLANG:-NA}
+
+          FP=$(printf '%s' "$OW$PW_PKG$PW_LUCI$KENZO$OL$GOLANG$LOCAL" | sha256sum | cut -c1-12)
+          echo "fp=$FP" >> "$GITHUB_OUTPUT"
+          echo "== 版本指纹 $FP =="
+          echo "OpenWrt:      ${OW:0:12}"
+          echo "Passwall-pkg: ${PW_PKG:0:12}"
+          echo "Passwall-luci:${PW_LUCI:0:12}"
+          echo "kenzok8:      ${KENZO:0:12}"
+          echo "OpenList:     ${OL:0:12}"
+          echo "Go1.27 feed:  ${GOLANG:0:12}"
+          echo "本仓库配置:    ${LOCAL:0:12}"
+
+      - name: 读取上次发布指纹并决定是否编译
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ github.event.inputs.force }}
+          EVENT: ${{ github.event_name }}
+          FP: ${{ steps.fp.outputs.fp }}
+        run: |
+          set -euo pipefail
+          OLD_FP=""
+          if BODY=$(gh release view --json body -q .body 2>/dev/null); then
+            OLD_FP=$(printf '%s\n' "$BODY" | grep -oE 'FINGERPRINT: [0-9a-f]{12}' | head -n1 | awk '{print $2}' || true)
+          fi
+          echo "上次发布指纹：${OLD_FP:-（尚无 Release）}"
+          echo "本次指纹：    $FP"
+
+          if [ "$EVENT" = "push" ] || [ "$FORCE" = "true" ]; then
+            echo "触发方式=$EVENT force=$FORCE → 强制编译"
+            SKIP=false
+          elif [ -n "$OLD_FP" ] && [ "$OLD_FP" = "$FP" ]; then
+            echo "上游与本仓库配置均无变化 → 跳过编译"
+            SKIP=true
+          else
+            echo "检测到更新（或首次发布）→ 开始编译"
+            SKIP=false
+          fi
+          echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
+          echo "fp=$FP" >> "$GITHUB_OUTPUT"
+          echo "tag=$(date +%Y%m%d)-${FP}-r${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: 汇总
+        run: |
+          echo "### 更新检查" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 指纹：${{ steps.decide.outputs.fp }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 是否跳过：${{ steps.decide.outputs.skip }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 计划版本号：${{ steps.decide.outputs.tag }}" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------- 阶段 2：真正编译（仅在有更新时运行）----------
   build:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: 检出本仓库（配置与脚本）
@@ -35,22 +131,44 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential clang flex bison g++ gawk gcc-multilib g++-multilib \
             gettext git libfuse-dev libncurses5-dev libssl-dev python3 \
-            python3-setuptools rsync swig unzip zlib1g-dev file wget curl jq
+            python3-setuptools rsync swig unzip zlib1g-dev file wget curl jq ccache
 
       - name: 克隆 OpenWrt 源码
+        id: src
         run: |
           git clone --depth 1 -b "$REPO_BRANCH" "$REPO_URL" openwrt
-          echo "源码 commit: $(git -C openwrt rev-parse --short HEAD)"
+          COMMIT=$(git -C openwrt rev-parse HEAD)
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+          echo "源码 commit: ${COMMIT:0:12}"
 
-      - name: 生成固件版本号
-        id: ver
+      # ccache 用滚动 key：恢复最近一次的结果，每次运行都写新缓存
+      - name: 恢复 ccache 缓存
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: openwrt-ccache-${{ github.run_id }}
+          restore-keys: |
+            openwrt-ccache-
+
+      # 工具链与下载包绑定源码 commit：源码不变则复用，源码变了才重编工具链
+      - name: 恢复工具链与下载缓存
+        uses: actions/cache@v4
+        with:
+          path: |
+            openwrt/staging_dir
+            openwrt/dl
+          key: openwrt-toolchain-${{ steps.src.outputs.commit }}
+
+      - name: 清理旧的 ccache 缓存（仅保留最近 3 份，避免占满配额）
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          KERNEL=$(grep -m1 '^LINUX_VERSION-' openwrt/include/kernel-version.mk 2>/dev/null | head -1 || true)
-          DATE=$(date +%Y%m%d)
-          COMMIT=$(git -C openwrt rev-parse --short HEAD)
-          # 版本号用于固件在线更新比对，必须与 Release tag 完全一致
-          echo "tag=${DATE}-${COMMIT}" >> "$GITHUB_OUTPUT"
-          echo "固件版本号：${DATE}-${COMMIT}  内核线索：${KERNEL}"
+          gh api "repos/$GITHUB_REPOSITORY/actions/caches" --paginate \
+            --jq '.actions_caches[] | select(.key | startswith("openwrt-ccache-")) | [.id, .created_at] | @tsv' \
+            | sort -k2 -r | tail -n +4 | cut -f1 \
+            | while read -r id; do
+                [ -n "$id" ] && gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" >/dev/null 2>&1 || true
+              done
 
       - name: 注入配置、files、脚本
         run: |
@@ -73,7 +191,7 @@ jobs:
       - name: 清理冲突、接入 OpenList、写入版本（diy-part2）
         working-directory: openwrt
         env:
-          FW_VERSION: ${{ steps.ver.outputs.tag }}
+          FW_VERSION: ${{ needs.check.outputs.tag }}
         run: ./diy-part2.sh
 
       - name: 生成最终 .config 并加固分区
@@ -90,15 +208,52 @@ jobs:
                    luci-theme-liquid luci-app-wechatpush; do
             grep -q "CONFIG_PACKAGE_${p}=y" .config && echo "[OK] $p" || echo "[缺失] $p"
           done
+          grep -q '^CONFIG_CCACHE=y' .config && echo "[OK] ccache 已启用" || echo "[缺失] ccache 未启用"
 
-      - name: 下载依赖（带重试）
-        working-directory: openwrt
-        run: make -j8 download V=s || make -j1 download V=s
-
-      - name: 编译固件
+      - name: 下载依赖（安静模式，失败再详细重试）
         working-directory: openwrt
         run: |
-          make -j$(( $(nproc) + 1 )) V=s || make -j1 V=s
+          set +e
+          make -j8 download 2>&1 | tee download.log
+          RC=${PIPESTATUS[0]}
+          if [ "$RC" -ne 0 ]; then
+            echo "::warning::并行下载失败，改用 V=s 单线程重试定位错误"
+            make -j1 download V=s 2>&1 | tee -a download.log
+            RC=${PIPESTATUS[0]}
+          fi
+          exit "$RC"
+
+      - name: 编译固件（安静模式，失败再详细重跑）
+        working-directory: openwrt
+        run: |
+          set +e
+          # 默认不带 V=s：只输出进度，日志清爽且不会被截断
+          make -j$(( $(nproc) + 1 )) 2>&1 | tee build.log
+          RC=${PIPESTATUS[0]}
+          if [ "$RC" -ne 0 ]; then
+            echo "::error::安静编译失败，改用 V=s 单线程重跑定位真实报错"
+            make -j1 V=s 2>&1 | tee -a build.log
+            RC=${PIPESTATUS[0]}
+          fi
+          exit "$RC"
+
+      - name: ccache 命中统计
+        working-directory: openwrt
+        run: |
+          if [ -x staging_dir/host/bin/ccache ]; then
+            staging_dir/host/bin/ccache -s || true
+          fi
+
+      - name: 上传编译日志（失败时也上传，便于排错）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ github.run_number }}
+          path: |
+            openwrt/build.log
+            openwrt/download.log
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: 收集固件与校验文件
         id: collect
@@ -118,8 +273,8 @@ jobs:
       - name: 发布 Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          name: OpenWrt 25.12 旁路由 ${{ steps.ver.outputs.tag }}
+          tag_name: ${{ needs.check.outputs.tag }}
+          name: OpenWrt 25.12 旁路由 ${{ needs.check.outputs.tag }}
           body: |
             自动编译 · OpenWrt 官方 25.12 stable · x86_64 · 内核 6.12 LTS
 
@@ -129,5 +284,7 @@ jobs:
             在线更新：LuCI「系统 → 在线更新」或 SSH 执行 `openwrt-update`。
 
             ⚠️ 首次刷机务必按 README 修改旁路由 IP/网关，并确认主路由 DHCP 仍在运行、旁路由 DHCP 已关闭。
+
+            FINGERPRINT: ${{ needs.check.outputs.fp }}
           files: artifacts/*
           generate_release_notes: false
