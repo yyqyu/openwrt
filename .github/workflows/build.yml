@@ -203,7 +203,8 @@ jobs:
           sed -i 's/^CONFIG_TARGET_KERNEL_PARTSIZE=.*/CONFIG_TARGET_KERNEL_PARTSIZE=32/' .config
           make defconfig
           echo "==== 关键包确认 ===="
-          for p in luci-app-passwall luci-app-istorex luci-app-openlist frpc luci-app-frpc \
+          for p in luci uhttpd uhttpd-mod-ubus uhttpd-mod-ucode luci-ssl-openssl \
+                   luci-app-passwall luci-app-istorex luci-app-openlist frpc luci-app-frpc \
                    cloudflared luci-app-cloudflared adguardhome luci-app-adguardhome \
                    luci-theme-liquid luci-app-wechatpush; do
             grep -q "CONFIG_PACKAGE_${p}=y" .config && echo "[OK] $p" || echo "[缺失] $p"
