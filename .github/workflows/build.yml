@@ -183,6 +183,11 @@ jobs:
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          echo "==== feeds 安装自检 ===="
+          echo "feeds 符号链接总数：$(find package/feeds -maxdepth 2 -type l 2>/dev/null | wc -l)"
+          echo "luci 元包：$(ls package/feeds/luci/luci/Makefile 2>/dev/null || echo 缺失)"
+          echo "passwall：$(ls package/feeds/passwall_luci/luci-app-passwall/Makefile 2>/dev/null || echo 缺失)"
+          echo "adguardhome：$(ls package/feeds/packages/adguardhome/Makefile 2>/dev/null || echo 缺失)"
 
       - name: 写入版本信息（diy-part2）
         working-directory: openwrt
@@ -200,17 +205,29 @@ jobs:
           make defconfig
           echo "==== 关键包确认 ===="
           MISSING=""
+          # 注意：微信推送目录名 luci-app-wechatpush，但 PKG_NAME=luci-app-serverchan，
+          # defconfig 认的是后者（luci-app-wechatpush 是错误符号，必被丢弃）
           for p in luci uhttpd uhttpd-mod-ubus uhttpd-mod-ucode luci-ssl-openssl \
                    luci-app-passwall luci-app-istorex luci-app-openlist frpc luci-app-frpc \
                    cloudflared luci-app-cloudflared adguardhome luci-app-adguardhome \
-                   luci-theme-liquid luci-app-wechatpush; do
+                   luci-theme-liquid luci-app-serverchan; do
             grep -q "CONFIG_PACKAGE_${p}=y" .config && echo "[OK] $p" || { echo "[缺失] $p"; MISSING="$MISSING $p"; }
           done
           grep -q '^CONFIG_CCACHE=y' .config && echo "[OK] ccache 已启用" || echo "[缺失] ccache 未启用"
-          # 关键包缺失就直接失败，避免编出空壳固件还发 Release（曾踩过：rootfs 只有 5.3MB 却成功发版）
+
+          # ---- 诊断：关键包缺失时打印真实状态，一次定位根因 ----
           if [ -n "$MISSING" ]; then
+            echo "==== 诊断：.config 中相关符号的原始行 ===="
+            grep -E 'CONFIG_PACKAGE_(luci|uhttpd|ccache)|CONFIG_CCACHE|CONFIG_DEVEL' .config | sort | head -40 || true
+            echo "==== 诊断：feeds 包符号链接数（0 表示 feeds install 没生效）===="
+            find package/feeds -maxdepth 2 -type l 2>/dev/null | wc -l
+            echo "==== 诊断：luci/passwall 包 Makefile 是否存在 ===="
+            ls package/feeds/luci/luci/Makefile package/feeds/passwall_luci/luci-app-passwall/Makefile 2>&1 | head -5
+            echo "==== 诊断：.config-package.in 里是否有 PACKAGE_luci 定义 ===="
+            grep -c 'config PACKAGE_luci$' tmp/.config-package.in 2>/dev/null || echo "tmp/.config-package.in 不存在"
+
             echo "::error::以下关键包未进入配置，终止编译：$MISSING"
-            echo "::error::多因 feeds 依赖断裂或 CONFIG 符号名不匹配，检查 diy-part2.sh 是否删了官方源、.config 符号是否与 Makefile 一致"
+            echo "::error::看上面诊断：若 feeds 符号链接数=0 → feeds install 失败；若 .config-package.in 无定义 → feeds 未装；若符号是 'is not set' → 依赖不满足"
             exit 1
           fi
 
