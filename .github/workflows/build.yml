@@ -168,6 +168,8 @@ jobs:
 
       - name: 注入配置、files、脚本
         run: |
+          # seed 另存一份用于诊断（对比 GitHub 上传内容与 defconfig 结果）
+          cp .config openwrt/seed.config
           cp .config openwrt/.config
           cp -r files openwrt/files
           cp scripts/diy-part1.sh scripts/diy-part2.sh openwrt/
@@ -215,7 +217,19 @@ jobs:
       - name: 生成最终 .config 并加固分区
         working-directory: openwrt
         run: |
+          # ---- 决定性诊断 1：GitHub 上实际上传的 seed 内容（排除"传错/传旧文件"）----
+          echo "==== 诊断0：seed.config 关键行（defconfig 之前）===="
+          grep -E '^CONFIG_(TARGET_x86|DEVEL|CCACHE|PACKAGE_(luci|uhttpd))' seed.config | head -30 || true
+          echo "seed.config 行数: $(wc -l < seed.config)"
+          echo "==== 诊断0b：进入本步骤时 openwrt/.config 关键行（defconfig 之前）===="
+          grep -E '^CONFIG_(TARGET_x86|DEVEL|CCACHE|PACKAGE_(luci|uhttpd))' .config | head -30 || true
+
           make defconfig 2>&1 | tee defconfig-1.log
+          # ---- 决定性诊断 2：Kconfig 里 PACKAGE_luci 的真实定义（看它 depends on 什么）----
+          echo "==== 诊断0c：tmp/.config-package.in 里 PACKAGE_luci 定义块 ===="
+          grep -A18 '^config PACKAGE_luci$' tmp/.config-package.in 2>/dev/null | head -24 || true
+          echo "==== 诊断0d：defconfig 之后 PACKAGE_luci / uhttpd 状态 ===="
+          grep -E '(^| )CONFIG_PACKAGE_(luci|luci-base|uhttpd)( |=)|# CONFIG_PACKAGE_(luci|luci-base) ' .config | head -20 || true
           # 加大 rootfs 分区：Passwall 核心 + OpenList + AdGuardHome 体积较大
           sed -i 's/^CONFIG_TARGET_ROOTFS_PARTSIZE=.*/CONFIG_TARGET_ROOTFS_PARTSIZE=768/' .config
           sed -i 's/^CONFIG_TARGET_KERNEL_PARTSIZE=.*/CONFIG_TARGET_KERNEL_PARTSIZE=32/' .config
