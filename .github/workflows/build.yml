@@ -250,7 +250,7 @@ jobs:
           # 注意：微信推送目录名 luci-app-wechatpush，但 PKG_NAME=luci-app-serverchan，
           # defconfig 认的是后者（luci-app-wechatpush 是错误符号，必被丢弃）
           for p in luci uhttpd uhttpd-mod-ubus uhttpd-mod-ucode luci-ssl-openssl \
-                   luci-app-passwall luci-app-istorex luci-app-openlist frpc luci-app-frpc \
+                   luci-app-passwall luci-app-openlist frpc luci-app-frpc \
                    cloudflared luci-app-cloudflared adguardhome luci-app-adguardhome \
                    luci-theme-liquid luci-app-serverchan; do
             grep -q "CONFIG_PACKAGE_${p}=y" .config && echo "[OK] $p" || { echo "[缺失] $p"; MISSING="$MISSING $p"; }
@@ -343,7 +343,7 @@ jobs:
           body: |
             自动编译 · OpenWrt 官方 25.12 stable · x86_64 · 内核 6.12 LTS
 
-            内置软件：Passwall、iStoreX、OpenList、frpc、Cloudflare Tunnel、AdGuard Home、liquid 主题、微信推送。
+            内置软件：Passwall、OpenList、frpc、Cloudflare Tunnel、AdGuard Home、liquid 主题、微信推送。
 
             刷机后用 `sha256sum -c sha256sums` 校验。
             在线更新：LuCI「系统 → 在线更新」或 SSH 执行 `openwrt-update`。
