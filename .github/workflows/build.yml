@@ -166,11 +166,17 @@ jobs:
                 [ -n "$id" ] && gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" >/dev/null 2>&1 || true
               done
 
+      # ⚠️ 决定性修复：本步骤只放 seed.config，不放 .config。
+      # 原因：后续 ./scripts/feeds update -a 末尾会无条件调用 refresh_config()，
+      #       它内部执行 `make defconfig Config.in`；若此时 .config 已存在，
+      #       而 package/feeds 符号链接尚未由 install 建立 → 所有 feeds 包被写成 not set，
+      #       之后再 make defconfig 也无法恢复（seed 里的 =y 已被冲掉）。
+      #       没有 .config 时 refresh_config 直接 return，不会洗配置。
       - name: 注入配置、files、脚本
         run: |
-          # seed 另存一份用于诊断（对比 GitHub 上传内容与 defconfig 结果）
           cp .config openwrt/seed.config
-          cp .config openwrt/.config
+          # 不要 cp .config openwrt/.config —— 故意的，见上方说明
+          rm -f openwrt/.config
           cp -r files openwrt/files
           cp scripts/diy-part1.sh scripts/diy-part2.sh openwrt/
 
@@ -217,12 +223,11 @@ jobs:
       - name: 生成最终 .config 并加固分区
         working-directory: openwrt
         run: |
-          # ---- 决定性诊断 1：GitHub 上实际上传的 seed 内容（排除"传错/传旧文件"）----
-          echo "==== 诊断0：seed.config 关键行（defconfig 之前）===="
-          grep -E '^CONFIG_(TARGET_x86|DEVEL|CCACHE|PACKAGE_(luci|uhttpd))' seed.config | head -30 || true
-          echo "seed.config 行数: $(wc -l < seed.config)"
-          echo "==== 诊断0b：进入本步骤时 openwrt/.config 关键行（defconfig 之前）===="
-          grep -E '^CONFIG_(TARGET_x86|DEVEL|CCACHE|PACKAGE_(luci|uhttpd))' .config | head -30 || true
+          # 关键：feeds install 完成后，此刻才把 seed 落为真正的 .config。
+          # 此时 package/feeds 符号链接齐全，defconfig 能正确解析所有 feeds 包。
+          cp seed.config .config
+          echo "==== 落盘 seed 关键行（feeds 已 install）===="
+          grep -E '^CONFIG_(HAVE_DOT_CONFIG|DEVEL|CCACHE|PACKAGE_(luci|uhttpd))' .config | head -20 || true
 
           make defconfig 2>&1 | tee defconfig-1.log
           # ---- 决定性诊断 2：Kconfig 里 PACKAGE_luci 的真实定义（看它 depends on 什么）----
