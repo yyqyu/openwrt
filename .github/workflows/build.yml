@@ -189,6 +189,23 @@ jobs:
           echo "passwall：$(ls package/feeds/passwall_luci/luci-app-passwall/Makefile 2>/dev/null || echo 缺失)"
           echo "adguardhome：$(ls package/feeds/packages/adguardhome/Makefile 2>/dev/null || echo 缺失)"
 
+      # ---- 关键修复：剔除 25.12 feeds 中带 Kconfig 依赖环的包 ----
+      # 现象：make defconfig 报 "symbol PACKAGE_xxx depends on PACKAGE_xxx"，
+      #       随后所有 feeds 包符号（含 luci）都被写成 "# ... is not set"，
+      #       而源码树内建包（uhttpd 等）不受影响 → 固件变成空壳。
+      # 根因：这些包的 DEPENDS/CONFLICTS/PROVIDES 变体在 25.12 分支上形成自环，
+      #       kconfig 无法解析符号表。旁路由完全用不到它们，删掉符号链接即可断开环。
+      - name: 剔除 Kconfig 依赖环包
+        working-directory: openwrt
+        run: |
+          BAD="dnsdist dnsdist-full snort3 knot-resolver openappid luci-app-weechat"
+          for p in $BAD; do
+            find package/feeds -maxdepth 3 -type l -name "$p" -print -exec rm -f {} \; 2>/dev/null || true
+          done
+          # 清掉 feeds install 缓存的符号表，强制 make defconfig 重新扫描
+          rm -f tmp/.config-package.in
+          echo "::notice::已剔除依赖环包：$BAD"
+
       - name: 写入版本信息（diy-part2）
         working-directory: openwrt
         env:
@@ -198,11 +215,17 @@ jobs:
       - name: 生成最终 .config 并加固分区
         working-directory: openwrt
         run: |
-          make defconfig
+          make defconfig 2>&1 | tee defconfig-1.log
           # 加大 rootfs 分区：Passwall 核心 + OpenList + AdGuardHome 体积较大
           sed -i 's/^CONFIG_TARGET_ROOTFS_PARTSIZE=.*/CONFIG_TARGET_ROOTFS_PARTSIZE=768/' .config
           sed -i 's/^CONFIG_TARGET_KERNEL_PARTSIZE=.*/CONFIG_TARGET_KERNEL_PARTSIZE=32/' .config
-          make defconfig
+          make defconfig 2>&1 | tee defconfig-2.log
+          # 依赖环会让所有 feeds 包静默变 not set，必须在发布前拦下并打印环来源
+          if grep -q 'recursive dependency detected' defconfig-1.log defconfig-2.log; then
+            echo "::error::make defconfig 仍有 recursive dependency，feeds 符号表未正确生成"
+            grep -h -A2 'recursive dependency detected' defconfig-1.log defconfig-2.log | head -60
+            exit 1
+          fi
           echo "==== 关键包确认 ===="
           MISSING=""
           # 注意：微信推送目录名 luci-app-wechatpush，但 PKG_NAME=luci-app-serverchan，
@@ -273,6 +296,8 @@ jobs:
           path: |
             openwrt/build.log
             openwrt/download.log
+            openwrt/defconfig-1.log
+            openwrt/defconfig-2.log
           if-no-files-found: ignore
           retention-days: 14
 
