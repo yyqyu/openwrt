@@ -164,11 +164,27 @@ Windows 用 balenaEtcher / Rufus 写盘（选 DD 模式）。刷完接网口，�
    - 已确认的历史坑（同样会造成缺包）：`diy-part2.sh` 曾删官方源换第三方源导致依赖链断裂（删 `lang/golang`→cloudflared 的 `golang1.27/host` 消失、删 `net/adguardhome`→luci-app-adguardhome 断裂、删 `luci-app-store`→istorex 断裂）。**现行 diy-part2.sh 已改成零删源，官方 25.12 自带 golang1.27 / openlist / adguardhome，不要删、不要换源。**
 2. **个别包 `[缺失]`**：核对 `.config` 符号名是否与上游 Makefile 的 `PKG_NAME` 完全一致（区分大小写），写错会被 `make defconfig` 静默丢弃。已修正的两个：`luci-app-wechatpush` 目录的真实包名是 `luci-app-serverchan`；passwall 子选项是 `INCLUDE_Geoview`（大写 G）、`INCLUDE_Xray`、`INCLUDE_SingBox`、`INCLUDE_V2ray_Geodata`。另 `CONFIG_CCACHE=y` 必须配 `CONFIG_DEVEL=y` 才生效（25.12 里 ccache 是开发者选项）。
 3. **`recursive dependency detected`**：25.12 官方 feed 固有现象，默认不致命。workflow 已在 defconfig 前剔除已知环包，并在仍有环时中止编译；若出现这个报错但关键包全 `[OK]`，可忽略。
-4. **Passwall / liquid 主题编译报错**：kenzok8 与 passwall 是社区源，可能随官方 25.12 短暂不同步，等上游同步后重跑通常自愈；急用可临时在 `.config` 注释掉对应包先编出基础固件。
+4. **编译进行约 3 小时后 `xray-core failed to build` / `[Makefile:64: .../.built] Error 1`（耗时仅 0.38s）**：这是 Go 版本不匹配，不是网络也不是源码问题。25.12 默认 `golang/host` = **1.26.12**，OpenWrt 构建变量 `GOTOOLCHAIN=local` 禁止自动下载新工具链；凡源码 `go.mod` 要求高于 1.26.12 的包都会秒失败。已修复：workflow 新增「修正 Passwall Go 包工具链」步骤（`feeds install` 后、`defconfig` 前），把使用 `golang/host` 的 passwall 包统一改为 `golang1.27/host`（官方 feed 自带 `golang1.27` = 1.27.5，**不需要换源**），与官方 `cloudflared` 用法一致。
+
+   **全部 Go 包版本核对表（2026-12-18 逐个查 GitHub 源码 go.mod + Makefile 确认）**：
+
+   | 包 | 源码要求 | Makefile 依赖 | 结论 |
+   |---|---|---|---|
+   | xray-core 26.11.9 | go 1.27 | golang/host → 已改 1.27 | ❌ 必挂，已修 |
+   | v2ray-plugin 5.57.0 | go 1.26.11 | golang/host → 已改 1.27 | ⚠️ 险过（1.26.12 仅高 1 补丁），已一并升 |
+   | sing-box 1.14.9 | go 1.26.0 | golang/host → 已改 1.27 | 够用，一并升消除隐患 |
+   | geoview 0.2.9 | go 1.25.0 | golang/host → 已改 1.27 | 够用，一并升消除隐患 |
+   | frp 0.66.0 | go 1.24.0 | golang/host（官方包，未动） | ✅ 1.26.12 够 |
+   | openlist 4.2.7 | go 1.26.0 | golang/host fuse（官方包，未动） | ✅ 1.26.12 够 |
+   | cloudflared 2026.12.1 | go 1.27.4 | golang1.27/host（官方已用 1.27.5） | ✅ |
+   | adguardhome 1.0.1 | go 1.27.4 | golang1.27/host（官方已用 1.27.5） | ✅ |
+
+   以后上游升级导致类似报错：查报错包源码 `go.mod` 的首行 `go X.Y` 和新 Makefile 的 `PKG_BUILD_DEPENDS`，若要求 > 工具链版本就把它也加进 workflow 的修正列表（或改回官方包默认的 golang1.27）。
+5. **Passwall / liquid 主题其它编译报错**：kenzok8 与 passwall 是社区源，可能随官方 25.12 短暂不同步，等上游同步后重跑通常自愈；急用可临时在 `.config` 注释掉对应包先编出基础固件。
    - 已移除 iStoreX：它依赖的 `luci-app-store` 在 25.12 上不可用，`defconfig` 一直把它写成 `not set`，旁路由也用不到应用商店，故从 `.config` 和关键包检查中剔除。
-5. **刷机后进不去 LuCI**：99% 是旁路由 IP 与主路由不同网段。用 ARP 扫或主路由已租约列表找它的实际 IP；或按住复位键恢复默认。
-6. **开启 Passwall 后全网断网**：先关插件确认基础网络恢复，再逐项排查网关、DNS、分流规则，不要叠着改。
-7. **在线更新校验失败**：脚本会中止且不刷机，重新跑一次即可（多为下载中断）。确认 `Release` 里的 `sha256sums` 与固件同名同批。
+6. **刷机后进不去 LuCI**：99% 是旁路由 IP 与主路由不同网段。用 ARP 扫或主路由已租约列表找它的实际 IP；或按住复位键恢复默认。
+7. **开启 Passwall 后全网断网**：先关插件确认基础网络恢复，再逐项排查网关、DNS、分流规则，不要叠着改。
+8. **在线更新校验失败**：脚本会中止且不刷机，重新跑一次即可（多为下载中断）。确认 `Release` 里的 `sha256sums` 与固件同名同批。
 
 ---
 
