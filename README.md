@@ -1,6 +1,6 @@
 # OpenWrt 25.12 x86_64 旁路由固件（GitHub Actions 云编译）
 
-基于 OpenWrt **官方 25.12 stable 分支**（内核 6.12 LTS），精简为旁路由 + 基础网络工具，内置 Passwall、iStoreX、OpenList、frpc、Cloudflare Tunnel、AdGuard Home、liquid 主题、微信推送，并支持在 LuCI 里一键在线更新（从本仓库 Releases 拉固件）。
+基于 OpenWrt **官方 25.12 stable 分支**（内核 6.12 LTS），精简为旁路由 + 基础网络工具，内置 Passwall、OpenList、frpc、Cloudflare Tunnel、AdGuard Home、liquid 主题、微信推送，并支持在 LuCI 里一键在线更新（从本仓库 Releases 拉固件）。（iStoreX 应用商店已于 2026-12-18 移除：25.12 上依赖不满足，旁路由也用不到。）
 
 ---
 
@@ -115,7 +115,6 @@ Windows 用 balenaEtcher / Rufus 写盘（选 DD 模式）。刷完接网口，�
 | 软件 | 版本/来源 | 说明 |
 |---|---|---|
 | Passwall | Openwrt-Passwall 官方源 | 需自己导入订阅/节点；Xray + Sing-box 双核心 |
-| iStoreX | kenzok8 `luci-app-istorex` | 应用商店；依赖 `luci-app-store`，二者需共存（缺一会编译失败） |
 | OpenList | 官方源 25.12 自带 | AList 社区分支；首次进 LuCI 设置存储与密码 |
 | frpc | 官方源 0.66 | 内网穿透客户端；配置在「服务 →-frp 内网穿透」 |
 | Cloudflare Tunnel | 官方源 cloudflared | 免公网 IP 穿透；与 frpc **二选一启用**，别同时跑 |
@@ -157,17 +156,16 @@ Windows 用 balenaEtcher / Rufus 写盘（选 DD 模式）。刷完接网口，�
 
 编译失败的完整日志在 Actions 该次运行的 Artifact `build-logs-<编号>` 里（`build.log`）；"关键包确认"在编译步骤日志里。**现在有关键包缺失会直接让编译失败并中止发版**，不会再编出"空壳固件"（曾踩过：rootfs 只有 5.3MB 却成功发 Release）。出现 `[缺失]` 就按下面处理：
 
-1. **大量包同时 `[缺失]`（含 luci，只有源码树内建包 uhttpd / uhttpd-mod-* 幸存）**：先查 `make defconfig` 输出里有没有 **`recursive dependency detected`**：
-   - 若报 `symbol PACKAGE_xxx depends on PACKAGE_xxx` 自引用环（本次实锤：`dnsdist`、`dnsdist-full`、`snort3`、`knot-resolver`、`openappid`、`luci-app-weechat`），这就是根因：kconfig 一旦检测到环，feeds 符号表解析失败，把所有 feeds 包（含 luci）写成 `is not set`，只有源码树内建包（uhttpd 等）幸存。**这是致命错误，不是可忽略的警告** —— 会编出没有 LuCI、没有插件的空壳固件。25.12 官方 packages feed 的变体 `CONFLICTS`/`PROVIDES` 改动会触发。
-   - 已修复：workflow 新增「剔除 Kconfig 依赖环包」步骤，在 `feeds install -a` 之后删掉这些包的符号链接、清掉 `tmp/.config-package.in` 强制重扫；若 defconfig 输出仍有环，workflow 立即失败并打印环来源。
-   - 若没有环，再看诊断输出的其它分支：
-     - **feeds 符号链接数 = 0**：`feeds install -a` 没生效（缓存污染或 feeds update 失败），删缓存重跑。
-     - `.config-package.in` 里没有 `config PACKAGE_xxx`：对应 feed 没装进来。
-     - 仅单独某符号 `is not set`：依赖不满足，见第 2 条。
-   - 已确认的历史坑：`diy-part2.sh` 曾删官方源换第三方源导致依赖链断裂（删 `lang/golang`→cloudflared 的 `golang1.27/host` 消失、删 `net/adguardhome`→luci-app-adguardhome 断裂、删 `luci-app-store`→istorex 断裂）。**现行 diy-part2.sh 已改成零删源，官方 25.12 自带 golang1.27 / openlist / adguardhome，不要删、不要换源。**
+1. **大量包同时 `[缺失]`（含 luci，只有源码树内建包 uhttpd / uhttpd-mod-* / ccache 幸存）**：这是本次实锤的根因——**seed 被 `feeds update` 偷偷洗掉了**。
+   - 原理：OpenWrt 的 `scripts/feeds update -a` 末尾无条件调用 `refresh_config()`，其内部执行 `make defconfig Config.in`；若此刻根目录已有 `.config`，而 `feeds install -a` 还没建立 `package/feeds/*` 符号链接，则所有 feeds 包在 Kconfig 里根本不存在 → 被写成 `is not set`。之后即便再 `feeds install` + `make defconfig`，seed 里的 `=y` 已被冲掉，无法恢复。
+   - 判据：对比 workflow 的「诊断0」（seed.config，有 `CONFIG_PACKAGE_luci=y`）与「诊断0b」（进入最终 defconfig 步骤时的 `.config`，luci 已消失、target 从 `_Generic` 变成 `_DEVICE_generic`、凭空多出 `CONFIG_CCACHE_DIR=""`）——这三个变化是 `feeds update` 那次隐式 defconfig 的铁证。
+   - 已修复：workflow「注入配置」步骤**只在 `openwrt/seed.config` 留种子，不再提前放 `.config`**（没有 `.config` 时 `refresh_config` 直接 return）；直到 `feeds update` + `feeds install` 全部完成后的「生成最终 .config」步骤，才 `cp seed.config .config` 再跑 defconfig。双保险：seed 顶部加了 `CONFIG_HAVE_DOT_CONFIG=y`。
+   - 历史误判備忘：`recursive dependency detected`（dnsdist/snort3/knot-resolver 等自依赖环）曾一度被当成根因，但剔除环包后报错消失、缺包依旧，证明它**不是**本次原因；保留「剔除环包」步骤只为防御，环本身在原版 OpenWrt 也存在、通常不致命。
+   - 已确认的历史坑（同样会造成缺包）：`diy-part2.sh` 曾删官方源换第三方源导致依赖链断裂（删 `lang/golang`→cloudflared 的 `golang1.27/host` 消失、删 `net/adguardhome`→luci-app-adguardhome 断裂、删 `luci-app-store`→istorex 断裂）。**现行 diy-part2.sh 已改成零删源，官方 25.12 自带 golang1.27 / openlist / adguardhome，不要删、不要换源。**
 2. **个别包 `[缺失]`**：核对 `.config` 符号名是否与上游 Makefile 的 `PKG_NAME` 完全一致（区分大小写），写错会被 `make defconfig` 静默丢弃。已修正的两个：`luci-app-wechatpush` 目录的真实包名是 `luci-app-serverchan`；passwall 子选项是 `INCLUDE_Geoview`（大写 G）、`INCLUDE_Xray`、`INCLUDE_SingBox`、`INCLUDE_V2ray_Geodata`。另 `CONFIG_CCACHE=y` 必须配 `CONFIG_DEVEL=y` 才生效（25.12 里 ccache 是开发者选项）。
-3. **`recursive dependency detected`**：见第 1 条。25.12 上它会让整个 feeds 符号表失效，**不是**"可忽略的警告"；现在 workflow 已在 defconfig 前自动剔除已知环包，并在仍有环时中止编译。
-4. **Passwall / iStoreX / liquid 主题编译报错**：kenzok8 与 passwall 是社区源，可能随官方 25.12 短暂不同步，等上游同步后重跑通常自愈；急用可临时在 `.config` 注释掉对应包先编出基础固件。
+3. **`recursive dependency detected`**：25.12 官方 feed 固有现象，默认不致命。workflow 已在 defconfig 前剔除已知环包，并在仍有环时中止编译；若出现这个报错但关键包全 `[OK]`，可忽略。
+4. **Passwall / liquid 主题编译报错**：kenzok8 与 passwall 是社区源，可能随官方 25.12 短暂不同步，等上游同步后重跑通常自愈；急用可临时在 `.config` 注释掉对应包先编出基础固件。
+   - 已移除 iStoreX：它依赖的 `luci-app-store` 在 25.12 上不可用，`defconfig` 一直把它写成 `not set`，旁路由也用不到应用商店，故从 `.config` 和关键包检查中剔除。
 5. **刷机后进不去 LuCI**：99% 是旁路由 IP 与主路由不同网段。用 ARP 扫或主路由已租约列表找它的实际 IP；或按住复位键恢复默认。
 6. **开启 Passwall 后全网断网**：先关插件确认基础网络恢复，再逐项排查网关、DNS、分流规则，不要叠着改。
 7. **在线更新校验失败**：脚本会中止且不刷机，重新跑一次即可（多为下载中断）。确认 `Release` 里的 `sha256sums` 与固件同名同批。
