@@ -12,7 +12,7 @@
 ├── .github/workflows/build.yml     # 云编译 + 发布 Release
 ├── scripts/
 │   ├── diy-part1.sh                # 注入第三方源（feeds update 之前）
-│   └── diy-part2.sh                # 清理冲突、接入 OpenList、写入版本（feeds install 之后）
+│   └── diy-part2.sh                # 写入仓库地址与版本号到固件（feeds install 之后；不删任何源）
 └── files/                          # 原样固化进固件的文件
     ├── etc/
     │   ├── uci-defaults/
@@ -33,8 +33,28 @@
    - 用命令行最省事：在仓库目录执行 `git add -A && git commit -m init && git push`。
    - ⚠️ 隐藏目录 `.github` 和 `.config` 在网页拖拽上传时容易漏掉，务必确认它们已进入仓库。
 3. 进入仓库 → **Actions** 标签 → 左侧选 **Build OpenWrt x86_64 旁路由** → 点 **Run workflow** → 确认。
+   - 可勾选 **force**：强制重新编译并发布，即使检测不到任何更新（改了配置想立刻出包时用）。
 4. 首次编译约 40–90 分钟（取决于第三方源下载速度）。编译完成后，在仓库 **Releases** 里看到固件和 `sha256sums`。
-   - 触发方式还有：每周日自动编译一次；或推送 `v*` 开头的 tag。
+
+### 触发方式与"有更新才编译"
+
+| 方式 | 行为 |
+|---|---|
+| 每周一 11:00（北京时间）自动检查 | 比对上游是否有更新，**有更新才编译发布，无更新直接跳过**（不产生 Release） |
+| 手动 Run workflow | 默认同样先检查；勾选 `force` 则无条件编译发布 |
+| 推送 `v*` 开头的 tag | 无条件编译发布 |
+
+检查逻辑：计算 5 个上游源（OpenWrt、Passwall 两个源、kenzok8、本仓库配置）的 HEAD commit + 配置文件指纹，与最近一次 Release 里记录的指纹比对。任一变化就判定为"有更新"。Actions 首页会显示 `check` 和 `build` 两个阶段，跳过时 `build` 显示灰色。
+
+---
+
+## 2.1 编译缓存与日志
+
+- **ccache**：编译加速，缓存目录按滚动 key 保存，每次运行自动复用最近一次结果（只保留最近 3 份，避免占满 GitHub 10GB 配额）。改配置重编时只重编变化部分，明显更快。
+- **工具链 / 下载包**：绑定 OpenWrt 源码 commit 缓存。源码版本不变就整包复用，源码升级才重编工具链。
+- **日志策略**：平时安静编译（不带 `V=s`），日志清爽不截断；一旦失败，同一 job 会自动用 `V=s -j1` 单线程重跑，把真正的报错行暴露出来。完整日志同时作为 Artifact（`build-logs-<编号>`）上传，失败也能在 Actions 页面右上角下载。
+
+> 注意：首次运行没有缓存，耗时最长；第二次起命中缓存后速度提升明显。`ccache -s` 命中统计在编译步骤的日志末尾。
 
 ### 编译产物
 
@@ -95,8 +115,8 @@ Windows 用 balenaEtcher / Rufus 写盘（选 DD 模式）。刷完接网口，�
 | 软件 | 版本/来源 | 说明 |
 |---|---|---|
 | Passwall | Openwrt-Passwall 官方源 | 需自己导入订阅/节点；Xray + Sing-box 双核心 |
-| iStoreX | kenzok8 `luci-app-istorex` | 应用商店；**未装** iStore 本体，二者抢同一入口，不要同时装 |
-| OpenList | OpenListTeam 源码 + Go 1.27 | AList 社区分支；首次进 LuCI 设置存储与密码 |
+| iStoreX | kenzok8 `luci-app-istorex` | 应用商店；依赖 `luci-app-store`，二者需共存（缺一会编译失败） |
+| OpenList | 官方源 25.12 自带 | AList 社区分支；首次进 LuCI 设置存储与密码 |
 | frpc | 官方源 0.66 | 内网穿透客户端；配置在「服务 →-frp 内网穿透」 |
 | Cloudflare Tunnel | 官方源 cloudflared | 免公网 IP 穿透；与 frpc **二选一启用**，别同时跑 |
 | AdGuard Home | 官方源 | 全网去广告 DNS；安装后需进 `:3000` 向导初始化，上游 DNS 改成 `223.5.5.5` 等国内可达地址（默认 Cloudflare DoH 在国内连不上） |
@@ -135,17 +155,61 @@ Windows 用 balenaEtcher / Rufus 写盘（选 DD 模式）。刷完接网口，�
 
 ## 7. 已知风险与排错
 
-首次编译请重点看 workflow 日志里的 `==== 关键包确认 ====`，出现 `[缺失]` 就按下面处理：
+编译失败的完整日志在 Actions 该次运行的 Artifact `build-logs-<编号>` 里（`build.log`）；"关键包确认"在编译步骤日志里。**现在有关键包缺失会直接让编译失败并中止发版**，不会再编出"空壳固件"（曾踩过：rootfs 只有 5.3MB 却成功发 Release）。出现 `[缺失]` 就按下面处理：
 
-1. **`[缺失] cloudflared` / `luci-app-cloudflared`**：说明官方源当前未收录。二选一：从 `.config` 删掉对应两行；或加第三方源（在 `diy-part1.sh` 追加 `src-git ...`）。frpc 不受影响。
-2. **Passwall / iStoreX / liquid 主题编译报错**：kenzok8 与 passwall 是社区源，可能随官方 25.12 的 apk 化出现短暂不同步。现象多为 Makefile/luci.mk 兼容问题，等上游同步后重跑 workflow 通常自愈；急用可临时在 `.config` 注释掉对应包先编出基础固件。
-3. **OpenList 编译报错**：硬性要求 Go 1.27.x（`diy-part2.sh` 已替换 golang feed）和宿主 `libfuse-dev`（已在 workflow 安装）。若 Go 版本升级导致 xray/sing-box 编译异常，把 `diy-part2.sh` 里的 golang 分支从 `27.x` 改为官方源默认版本，OpenList 用其 install.sh 在路由器上单独装。
-4. **刷机后进不去 LuCI**：99% 是旁路由 IP 与主路由不同网段。用 ARP 扫或主路由已租约列表找它的实际 IP；或按住复位键恢复默认。
-5. **开启 Passwall 后全网断网**：先关插件确认基础网络恢复，再逐项排查网关、DNS、分流规则，不要叠着改。
-6. **在线更新校验失败**：脚本会中止且不刷机，重新跑一次即可（多为下载中断）。确认 `Release` 里的 `sha256sums` 与固件同名同批。
+1. **大量包同时 `[缺失]`（含 luci，只有源码树内建包 uhttpd / uhttpd-mod-* 幸存）**：先查 `make defconfig` 输出里有没有 **`recursive dependency detected`**：
+   - 若报 `symbol PACKAGE_xxx depends on PACKAGE_xxx` 自引用环（本次实锤：`dnsdist`、`dnsdist-full`、`snort3`、`knot-resolver`、`openappid`、`luci-app-weechat`），这就是根因：kconfig 一旦检测到环，feeds 符号表解析失败，把所有 feeds 包（含 luci）写成 `is not set`，只有源码树内建包（uhttpd 等）幸存。**这是致命错误，不是可忽略的警告** —— 会编出没有 LuCI、没有插件的空壳固件。25.12 官方 packages feed 的变体 `CONFLICTS`/`PROVIDES` 改动会触发。
+   - 已修复：workflow 新增「剔除 Kconfig 依赖环包」步骤，在 `feeds install -a` 之后删掉这些包的符号链接、清掉 `tmp/.config-package.in` 强制重扫；若 defconfig 输出仍有环，workflow 立即失败并打印环来源。
+   - 若没有环，再看诊断输出的其它分支：
+     - **feeds 符号链接数 = 0**：`feeds install -a` 没生效（缓存污染或 feeds update 失败），删缓存重跑。
+     - `.config-package.in` 里没有 `config PACKAGE_xxx`：对应 feed 没装进来。
+     - 仅单独某符号 `is not set`：依赖不满足，见第 2 条。
+   - 已确认的历史坑：`diy-part2.sh` 曾删官方源换第三方源导致依赖链断裂（删 `lang/golang`→cloudflared 的 `golang1.27/host` 消失、删 `net/adguardhome`→luci-app-adguardhome 断裂、删 `luci-app-store`→istorex 断裂）。**现行 diy-part2.sh 已改成零删源，官方 25.12 自带 golang1.27 / openlist / adguardhome，不要删、不要换源。**
+2. **个别包 `[缺失]`**：核对 `.config` 符号名是否与上游 Makefile 的 `PKG_NAME` 完全一致（区分大小写），写错会被 `make defconfig` 静默丢弃。已修正的两个：`luci-app-wechatpush` 目录的真实包名是 `luci-app-serverchan`；passwall 子选项是 `INCLUDE_Geoview`（大写 G）、`INCLUDE_Xray`、`INCLUDE_SingBox`、`INCLUDE_V2ray_Geodata`。另 `CONFIG_CCACHE=y` 必须配 `CONFIG_DEVEL=y` 才生效（25.12 里 ccache 是开发者选项）。
+3. **`recursive dependency detected`**：见第 1 条。25.12 上它会让整个 feeds 符号表失效，**不是**"可忽略的警告"；现在 workflow 已在 defconfig 前自动剔除已知环包，并在仍有环时中止编译。
+4. **Passwall / iStoreX / liquid 主题编译报错**：kenzok8 与 passwall 是社区源，可能随官方 25.12 短暂不同步，等上游同步后重跑通常自愈；急用可临时在 `.config` 注释掉对应包先编出基础固件。
+5. **刷机后进不去 LuCI**：99% 是旁路由 IP 与主路由不同网段。用 ARP 扫或主路由已租约列表找它的实际 IP；或按住复位键恢复默认。
+6. **开启 Passwall 后全网断网**：先关插件确认基础网络恢复，再逐项排查网关、DNS、分流规则，不要叠着改。
+7. **在线更新校验失败**：脚本会中止且不刷机，重新跑一次即可（多为下载中断）。确认 `Release` 里的 `sha256sums` 与固件同名同批。
 
 ---
 
-## 8. 回滚
+## 8. PVE（Proxmox VE）安装
+
+Release 里有两个镜像，**都能用**，只要引导模式配对：
+
+| 镜像 | 引导 | PVE 配置 |
+|---|---|---|
+| `...squashfs-combined.img.gz` | MBR / 传统 BIOS | SeaBIOS（PVE 默认，推荐，最省事） |
+| `...squashfs-combined-efi.img.gz` | GPT / UEFI | OVMF + EFI 磁盘 |
+
+功能完全相同，旁路由用途无任何区别。用一键脚本：
+
+```sh
+# 传到 PVE 的 /root，root 下执行
+bash install-openwrt-pve.sh        # 脚本在 pve/ 目录，默认 legacy(SeaBIOS)
+```
+
+脚本做的事：改顶部变量（`BOOT_MODE`、`VMID`、`STORAGE`、`BRIDGE`、`TAG`）→ 下载固件并核对 SHA256 → 解压 → 创建 VM（自动配 SeaBIOS 或 OVMF）→ `qm importdisk` 导入并转 qcow2 → 挂为启动盘 → 扩容到 2G → 打印后续步骤。
+
+关键变量：`STORAGE` 用 `pvesm status` 查（**已按你的环境设为 `local`**）；`BRIDGE` 是接主路由 LAN 的网桥（常见 `vmbr0`）。网卡用 virtio，启动后对应 `eth0`。
+
+> ⚠️ PVE 的 `local` 是 dir 存储，默认内容类型只有 `backup,iso,vztmpl,snippets`，**不含磁盘映像**。脚本已内置预检，若未开启会打印提示并退出：到「数据中心 → 存储 → local → 编辑 → 内容」勾选「Disk image」（VM）或「Container root directory」（LXC），保存后重跑即可。
+
+启动确认：`qm start <VMID>` 后 `qm terminal <VMID>` 看串口，出现 openwrt 登录提示即成功（Ctrl+O 退出）。重编后的固件默认 LAN IP 是 `192.168.5.<VMID>`（VMID=201 即 `192.168.5.201`）、网关 `192.168.5.1`；与你的主路由网段不同就按第 3 节改。⚠️ 当前已编译的旧固件仍是 `192.168.2.2`，新 IP 要重编后才生效。
+
+> 换引导模式重来：`qm destroy <VMID> --purge`，把 `BOOT_MODE` 改成 `efi` 或 `legacy` 再跑一次。启动失败先查 `qm config <VMID> | grep bios` 是否与镜像匹配。
+
+### LXC 容器（可选轻量方案）
+
+`pve/install-openwrt-lxc.sh` 不需要重新编译：从 `combined.img` 里提取 squashfs rootfs 做成容器模板。先在 PVE 装 `apt install -y squashfs-tools`，确认 `local` 已勾选「Container root directory」，传脚本到 `/root` 后执行 `bash install-openwrt-lxc.sh`（默认 `CTID=210`）。
+
+**固件获取是自动的，不用预先手动下载解压**：本地有 `openwrt-fw.img` / `combined.img` 就直接复用；只有 `.gz` 就解压；什么都没有则从 Release 下载 `.img.gz` → 核对 SHA256 → 解压。要强制用新版，删掉本地 img/gz 再跑，或改脚本顶部的 `TAG`。脚本会映射 `/dev/net/tun` 供 Passwall TUN 模式使用。
+
+注意：LXC 共享宿主内核，**不能 sysupgrade**，容器内软件更新用 `apk update && apk upgrade`（25.12 已用 apk 取代 opkg）；VM 保留原来的在线更新能力。containers 的 `network` 配置在首次启动才生成，脚本已注入 `99-lxc-eth0` 把 LAN 自动挂到 eth0。
+
+---
+
+## 9. 回滚
 
 在线更新保留了配置，但跨大版本升级仍建议先备份：LuCI → 系统 → 备份/升级 → 生成备份。需要回退时刷回上一版固件，再还原配置。
