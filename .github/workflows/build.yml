@@ -214,6 +214,47 @@ jobs:
           rm -f tmp/.config-package.in
           echo "::notice::已剔除依赖环包：$BAD"
 
+      # ---- 关键修复：所有 golang/host 包统一改用 golang1.27 ----
+      # 现象：编译 3 小时后 xray-core 立即失败（0.38s），报错 .built Error 1。
+      # 根因：xray-core 26.11.9 的 go.mod 要求 go 1.27，而这些包的 Makefile
+      #       写死 PKG_BUILD_DEPENDS:=golang/host（=1.26.12）；OpenWrt 的
+      #       golang-package.mk 里 GOTOOLCHAIN=local 禁止自动下载新工具链，
+      #       go 直接拒绝编译。
+      # 已逐个核对全部 Go 包源码 go.mod 要求（2026-12-18）：
+      #   xray-core 26.11.9   → go 1.27      （1.26.12 必挂）
+      #   v2ray-plugin 5.57.0 → go 1.26.11   （1.26.12 险过，只差 1 个补丁）
+      #   sing-box 1.14.9     → go 1.26.0    （够，但一起升消除隐患）
+      #   geoview 0.2.9       → go 1.25.0    （够，但一起升消除隐患）
+      #   frp 0.66.0          → go 1.24.0    （官方包，不动）
+      #   openlist 4.2.7      → go 1.26.0    （官方包，不动）
+      #   cloudflared / adguardhome → go 1.27.4（官方已用 golang1.27=1.27.5 ✅）
+      # 修法：25.12 官方 feed 自带 golang1.27（无需换源），把所有
+      #       PKG_BUILD_DEPENDS:=golang/host 的包改成 golang1.27/host。
+      - name: 修正 Passwall Go 包工具链（golang1.27）
+        working-directory: openwrt
+        run: |
+          FIXED=0
+          for mf in \
+            feeds/passwall_packages/xray-core/Makefile \
+            feeds/passwall_packages/sing-box/Makefile \
+            feeds/passwall_packages/geoview/Makefile \
+            feeds/passwall_packages/v2ray-plugin/Makefile; do
+            if [ -f "$mf" ]; then
+              before=$(grep -c 'PKG_BUILD_DEPENDS:=golang/host' "$mf" || true)
+              sed -i 's/PKG_BUILD_DEPENDS:=golang\/host/PKG_BUILD_DEPENDS:=golang1.27\/host/' "$mf"
+              after=$(grep -c '^PKG_BUILD_DEPENDS:=golang1.27/host' "$mf" || true)
+              echo "[go1.27] $mf : 替换 $before 处 → 现为 $after 处"
+              FIXED=$((FIXED + after))
+            else
+              echo "::warning::[go1.27] 未找到 $mf，跳过（该包可能未被本次配置选中或路径不同）"
+              find feeds -path '*/xray-core/Makefile' -o -path '*/sing-box/Makefile' -o -path '*/geoview/Makefile' 2>/dev/null | head -20
+            fi
+          done
+          echo "[go1.27] 共替换 $FIXED 处；官方 golang1.27 目录：$(ls -d feeds/packages/lang/golang/golang1.27 2>/dev/null || echo 缺失)"
+          if [ "$FIXED" -eq 0 ]; then
+            echo "::error::未修正任何 Go 包工具链，xray-core 大概率仍会失败；请检查上面的路径输出"
+          fi
+
       - name: 写入版本信息（diy-part2）
         working-directory: openwrt
         env:
