@@ -240,11 +240,14 @@ jobs:
           # exists"），避免路由器直连 GitHub 拉面板失败。面板地址：
           #   http://<旁路由IP>:9090/ui/
           # secret 由 uci-defaults/94-nikki-secret 首次开机生成（mixin.api_secret）
-          mkdir -p files/etc/nikki/run/ui
+          mkdir -p /tmp/zash files/etc/nikki/run/ui
           curl -fsSL --retry 3 -o /tmp/zashboard.zip \
             https://github.com/Zephyruso/zashboard/releases/latest/download/dist-no-fonts.zip
-          unzip -qo /tmp/zashboard.zip -d files/etc/nikki/run/ui
-          [ -f files/etc/nikki/run/ui/index.html ] || { echo "::error::zashboard 解包结果缺 index.html"; exit 1; }
+          # zip 内自带一层 dist/ 目录（实测），先解到临时目录再平铺内容
+          unzip -qo /tmp/zashboard.zip -d /tmp/zash
+          [ -f /tmp/zash/dist/index.html ] || { echo "::error::zashboard zip 结构变更（缺 dist/index.html）"; unzip -l /tmp/zashboard.zip | head -20; exit 1; }
+          cp -R /tmp/zash/dist/. files/etc/nikki/run/ui/
+          [ -f files/etc/nikki/run/ui/index.html ] || { echo "::error::zashboard 预置缺 index.html"; exit 1; }
           echo "zashboard 预置：$(find files/etc/nikki/run/ui -type f | wc -l) 个文件"
           # 网页上传/部分 git 配置不保留可执行位；脚本被 LuCI/uci-defaults 直接执行，必须 755
           chmod 755 files/usr/bin/openwrt-update files/usr/bin/apk-thirdparty
