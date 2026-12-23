@@ -73,8 +73,15 @@ TAG=$(jq -r '.tag_name // empty' "$TMPDIR/release.json")
 [ -n "$TAG" ] || die "未找到 tag_name"
 
 # 定位固件与校验文件（兼容 combined / combined-efi 两种命名）
-FW_URL=$(jq -r '.assets[]?.browser_download_url | select(test("squashfs-combined.*\\.img\\.gz$"))' "$TMPDIR/release.json" | head -n1)
-SUM_URL=$(jq -r '.assets[]?.browser_download_url | select(test("sha256sums"))' "$TMPDIR/release.json" | head -n1)
+# 注意：OpenWrt 精简版 jq 未编译 ONIGURUMA，test()/match()/sub() 不可用，只用 endswith/contains
+if [ -d /sys/firmware/efi ]; then
+    FW_URL=$(jq -r '.assets[]?.browser_download_url | select(endswith("squashfs-combined-efi.img.gz"))' "$TMPDIR/release.json" | head -n1)
+    [ -z "$FW_URL" ] && FW_URL=$(jq -r '.assets[]?.browser_download_url | select(endswith("squashfs-combined.img.gz"))' "$TMPDIR/release.json" | head -n1)
+else
+    FW_URL=$(jq -r '.assets[]?.browser_download_url | select(endswith("squashfs-combined.img.gz"))' "$TMPDIR/release.json" | head -n1)
+    [ -z "$FW_URL" ] && FW_URL=$(jq -r '.assets[]?.browser_download_url | select(endswith("squashfs-combined-efi.img.gz"))' "$TMPDIR/release.json" | head -n1)
+fi
+SUM_URL=$(jq -r '.assets[]?.browser_download_url | select(endswith("sha256sums"))' "$TMPDIR/release.json" | head -n1)
 [ -n "$FW_URL" ] || die "Release 中未找到 squashfs-combined*.img.gz 固件"
 [ -n "$SUM_URL" ] || die "Release 中未找到 sha256sums 校验文件"
 
