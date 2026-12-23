@@ -1,0 +1,182 @@
+name: Packages (third-party apk repo)
+
+# 同步流水线：不编译。把上游官方 CI 预编译好的 apk 聚合 → 生成签名索引 →
+# 发布到滚动 Release（tag=packages）。全程约 3–5 分钟（旧 SDK 自编译 1.5–2h）。
+#
+# 包来源（全部为上游官方预编译产物，不再用 SDK 自编译）：
+#   - passwall2（Openwrt-Passwall/openwrt-passwall2 Release）：
+#       packages_apk_x86_64.zip = 完整内核/依赖闭包（xray-core、sing-box、
+#       geoview、v2ray-plugin、chinadns-ng、geoip/geosite、ss/ssr/obfs、tcping）
+#       + luci-app-passwall2 + 中文语言包
+#   - pushbot（zzsj0928/luci-app-pushbot Release，替代 serverchan）：
+#       luci-app-pushbot + 中文语言包（多通道推送：钉钉/企微/飞书/Bark/
+#       PushPlus/ntfy/Gotify/WxPusher 等）
+#
+# ⚠️ 上游 apk 均无包级签名（passwall2 CI 明确 CONFIG_SIGNED_PACKAGES=n），
+#    本流水线只对 packages.adb 索引签名。设备侧升级这两个应用请用固件内置的
+#    `apk-thirdparty`（带 --allow-untrusted）。
+#
+# 消费方：
+#   - build.yml（每周一）：apk + 公钥进 ImageBuilder 拼装固件
+#   - 设备端：/etc/apk/repositories.d/01-thirdparty.list 指向本 Release
+#
+# 触发：每天北京时间 06:00 检查两个上游 Release 是否更新，无更新跳过；
+#       手动 Run workflow 可勾选 force 强制重建。
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '跳过指纹检查，强制重新同步'
+        type: boolean
+        required: false
+        default: false
+  schedule:
+    - cron: '0 22 * * *'   # UTC 22:00 = 北京时间次日 06:00
+
+permissions:
+  contents: write
+
+env:
+  TZ: Asia/Shanghai
+  RELEASE_TAG: packages
+  PW2_REPO: Openwrt-Passwall/openwrt-passwall2
+  WPB_REPO: zzsj0928/luci-app-pushbot
+  # 仅用于取官方 host apk 二进制（apk mkndx 建索引用），与 build.yml 同源
+  IB_URL: https://downloads.openwrt.org/releases/25.12.7/targets/x86/64/openwrt-imagebuilder-25.12.7-x86-64.Linux-x86_64.tar.zst
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 检出本仓库（签名密钥）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 计算上游版本指纹并决定是否同步
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ github.event.inputs.force }}
+        run: |
+          set -euo pipefail
+          PW2=$(gh api "repos/$PW2_REPO/releases/latest" --jq '.tag_name')
+          PW2_ID=$(gh api "repos/$PW2_REPO/releases/latest" --jq '.id')
+          WPB=$(gh api "repos/$WPB_REPO/releases/latest" --jq '.tag_name')
+          WPB_ID=$(gh api "repos/$WPB_REPO/releases/latest" --jq '.id')
+          FP=$(printf '%s' "pw2=$PW2_ID wpb=$WPB_ID" | sha256sum | cut -c1-12)
+          OLD=""
+          if BODY=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body 2>/dev/null); then
+            OLD=$(printf '%s\n' "$BODY" | grep -oE 'FINGERPRINT: [0-9a-f]{12}' | head -n1 | awk '{print $2}' || true)
+          fi
+          echo "== 上游版本 =="
+          echo "passwall2: $PW2 (release id=$PW2_ID)"
+          echo "pushbot:   $WPB (release id=$WPB_ID)"
+          echo "指纹：$FP（上次：${OLD:-无}）"
+          if [ "$FORCE" != "true" ] && [ -n "$OLD" ] && [ "$OLD" = "$FP" ]; then
+            echo "上游无更新 → 跳过同步"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "skip=false"   >> "$GITHUB_OUTPUT"
+          echo "fp=$FP"       >> "$GITHUB_OUTPUT"
+          echo "pw2_tag=$PW2" >> "$GITHUB_OUTPUT"
+          echo "wpb_tag=$WPB" >> "$GITHUB_OUTPUT"
+
+      - name: 下载 passwall2 官方预编译包
+        if: steps.decide.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PW2_TAG: ${{ steps.decide.outputs.pw2_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p staging
+          gh release download "$PW2_TAG" --repo "$PW2_REPO" --dir staging --clobber \
+            --pattern 'packages_apk_x86_64.zip' \
+            --pattern 'luci-app-passwall2-*.apk' \
+            --pattern 'luci-i18n-passwall2-zh-cn-*.apk'
+          unzip -qo staging/packages_apk_x86_64.zip -d staging
+          rm -f staging/packages_apk_x86_64.zip
+          echo "== passwall2 包（$(ls staging/*.apk | wc -l) 个 apk）=="
+          ls -lh staging
+
+      - name: 下载 pushbot 官方预编译包
+        if: steps.decide.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WPB_TAG: ${{ steps.decide.outputs.wpb_tag }}
+        run: |
+          set -euo pipefail
+          gh release download "$WPB_TAG" --repo "$WPB_REPO" --dir staging --clobber \
+            --pattern 'luci-app-pushbot-*.apk' \
+            --pattern 'luci-i18n-pushbot-zh-cn-*.apk'
+          echo "== 合计 $(ls staging/*.apk | wc -l) 个 apk =="
+
+      - name: 硬校验目标包齐全（缺一个不发布）
+        if: steps.decide.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          MISSING=""
+          for p in luci-app-passwall2 luci-i18n-passwall2-zh-cn \
+                   luci-app-pushbot luci-i18n-pushbot-zh-cn \
+                   xray-core sing-box geoview v2ray-plugin chinadns-ng \
+                   v2ray-geoip v2ray-geosite tcping; do
+            ls staging/"$p"-*.apk >/dev/null 2>&1 || MISSING="$MISSING $p"
+          done
+          [ -z "$MISSING" ] || { echo "::error::上游预编译包缺失：$MISSING"; exit 1; }
+          echo "校验通过：$(ls staging/*.apk | wc -l) 个 apk 全齐"
+
+      - name: 生成签名索引（apk mkndx，命令与 ImageBuilder 同款）
+        if: steps.decide.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq zstd >/dev/null
+          curl -fsSL --retry 3 "$IB_URL" -o ib.tar.zst
+          mkdir ib && tar --zstd -xf ib.tar.zst -C ib
+          APK=$(ls ib/*/staging_dir/host/bin/apk)
+          echo "host apk：$APK"
+          # keys-dir 只放公钥（apk 会把目录内所有文件当公钥解析，私钥不能混入）
+          mkdir staging-keys
+          cp scripts/apk-keys/public-key.pem staging-keys/
+          cd staging
+          "$APK" mkndx \
+            --keys-dir ../staging-keys \
+            --sign ../scripts/apk-keys/private-key.pem \
+            --allow-untrusted \
+            --output packages.adb ./*.apk 2>&1 | tail -5
+          cp ../scripts/apk-keys/public-key.pem .
+          echo "== 最终发布资产 =="
+          ls -lh
+
+      - name: 发布滚动 Release（tag=packages）
+        if: steps.decide.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          NOTES="$(cat <<EOF
+          同步 · passwall2=${{ steps.decide.outputs.pw2_tag }} · pushbot=${{ steps.decide.outputs.wpb_tag }}
+
+          资产：passwall2 全家（内核/UI/依赖闭包）+ pushbot 多通道推送，均为上游官方 CI 预编译 apk；
+          packages.adb 为本仓库签名索引，public-key.pem 为对应公钥（固件已内置）。
+
+          ⚠️ 上游 apk 无包级签名：设备侧升级 passwall2/pushbot 请用固件内置的
+          apk-thirdparty upgrade（自动带 --allow-untrusted）；LuCI 软件包页升级仅适用于官方源软件。
+
+          FINGERPRINT: ${{ steps.decide.outputs.fp }}
+          EOF
+          )"
+          gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --title "第三方 apk 包仓库（滚动同步）" \
+            --notes "$NOTES" \
+            staging/*.apk staging/packages.adb staging/public-key.pem
+          echo "== 已发布 $RELEASE_TAG =="
+
+      - name: 汇总
+        if: steps.decide.outputs.skip != 'true'
+        run: |
+          echo "### Packages 同步完成" >> "$GITHUB_STEP_SUMMARY"
+          echo "- passwall2：${{ steps.decide.outputs.pw2_tag }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- pushbot：${{ steps.decide.outputs.wpb_tag }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- apk 总数：$(ls staging/*.apk | wc -l)" >> "$GITHUB_STEP_SUMMARY"
