@@ -137,9 +137,12 @@ end
 -- ---------------------------------------------------------------- 路由
 
 function index()
-	entry({"admin", "services", "iptv"}, call("action_status"), _("IPTV"), 89).dependent = true
-	entry({"admin", "services", "iptv", "config"}, call("action_config")).leaf = true
-	entry({"admin", "services", "iptv", "log"}, call("action_log")).leaf = true
+	-- 父节点必须是 firstchild()/alias() 这类菜单节点，LuCI 才会渲染二级标签；
+	-- 用 call() 会把本节点变成"单页"，子项全部不显示。子项还需带标题才会进标签栏。
+	entry({"admin", "services", "iptv"}, firstchild(), _("IPTV"), 89).dependent = false
+	entry({"admin", "services", "iptv", "status"}, call("action_status"), _("运行状态"), 1).leaf = true
+	entry({"admin", "services", "iptv", "config"}, call("action_config"), _("配置编辑"), 2).leaf = true
+	entry({"admin", "services", "iptv", "log"}, call("action_log"), _("运行日志"), 3).leaf = true
 	entry({"admin", "services", "iptv", "load"}, call("action_load")).leaf = true
 	entry({"admin", "services", "iptv", "save"}, call("action_save")).leaf = true
 	entry({"admin", "services", "iptv", "run"}, call("action_run")).leaf = true
