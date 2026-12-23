@@ -194,7 +194,7 @@ jobs:
           # L226-228 有 >/dev/null || true），导致 packages/ 里注入的 apk 全部
           # 不可见（world 报 no such package）。这里用与 packages.yml 相同的
           # 纯净 mkndx 命令预生成索引；Makefile 检测到索引比 apk 新会跳过重建。
-          APK=$(ls "$IBROOT"/staging_dir/host/bin/apk)
+          APK=$(ls "$PWD/$IBROOT"/staging_dir/host/bin/apk)
           ( cd "$IBROOT/packages" && "$APK" mkndx \
               --keys-dir "$IBROOT/keys" \
               --sign "$GITHUB_WORKSPACE/scripts/apk-keys/private-key.pem" \
