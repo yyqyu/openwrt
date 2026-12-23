@@ -1,0 +1,17 @@
+# 备用依赖片段（2026-12-22 起 IPTV 已编译进固件，工程根 .config 已包含下面各项）
+# 本文件仅作说明/临时部署参考，正常重编译不需要再手动追加。
+#
+# 说明：
+#  - python3 + python3-requests + python3-urllib3 是 main.py 的硬依赖
+#  - ffmpeg 仅 RTMP/分辨率检测用；纯 HTTP m3u8 源可不加，能省 ~10MB
+#  - iptables + iptables-mod-extra 用于 owner UID 绕过 Passwall 透明代理（无代理检测）
+#  - 编译后固件约增大 30-50MB（Python 解释器 + 依赖），372MB 内存运行没问题
+#  - 若旁路由是 LXC 且能自己 opkg install，可不改固件，直接装包：
+#      opkg update && opkg install python3 python3-requests python3-urllib3 ffmpeg iptables iptables-mod-extra
+
+CONFIG_PACKAGE_python3=y
+CONFIG_PACKAGE_python3-requests=y
+CONFIG_PACKAGE_python3-urllib3=y
+# CONFIG_PACKAGE_ffmpeg=y
+CONFIG_PACKAGE_iptables=y
+CONFIG_PACKAGE_iptables-mod-extra=y

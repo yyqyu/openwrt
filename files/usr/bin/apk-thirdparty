@@ -1,0 +1,18 @@
+#!/bin/sh
+# 第三方 apk 仓库升级包装器。
+#
+# 背景：passwall2 / pushbot 的 apk 来自上游官方 CI，均无包级签名
+# （passwall2 CI 明确 CONFIG_SIGNED_PACKAGES=n）。apk 对这类包必须显式
+# 带 --allow-untrusted 才会安装；LuCI「软件包」页调用的 apk 不带该参数，
+# 升级 passwall2/pushbot 会报签名错误。本脚本补上该参数。
+#
+# 用法（SSH）：
+#   apk-thirdparty update     # 更新索引（含官方源 + 第三方源）
+#   apk-thirdparty upgrade    # 升级全部（passwall2/pushbot 走这里）
+#   apk-thirdparty add <包名> # 手动安装第三方包
+#
+# 安全说明：第三方源为 HTTPS 直连本仓库 GitHub Release（packages.adb
+# 索引由仓库私钥签名，公钥内置 /etc/apk/keys/），索引完整性与来源
+# 可信；--allow-untrusted 只放行"包内嵌签名"这一层，不降低传输层校验。
+
+exec /bin/apk --allow-untrusted "$@"

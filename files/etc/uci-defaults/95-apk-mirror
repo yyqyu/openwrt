@@ -1,0 +1,9 @@
+#!/bin/sh
+# 官方 apk 仓库加速：downloads.openwrt.org → 清华 TUNA 镜像（幂等，首次启动执行一次）。
+# 不用关心 distro 仓库文件叫什么名字——sed 直接替换所有文件里的域名。
+# 第三方仓库（github.com/...releases/download/packages/）不受影响。
+for f in /etc/apk/repositories.d/*; do
+	[ -f "$f" ] || continue
+	sed -i 's|downloads\.openwrt\.org/releases|mirrors.tuna.tsinghua.edu.cn/openwrt/releases|g' "$f"
+done
+exit 0

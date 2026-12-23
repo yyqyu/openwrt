@@ -1,0 +1,14 @@
+# 补充源清单（主源是 subscribe.txt，本文件是额外聚合的仓库成品）
+# 说明：yyqyu/iptv 的 output/result.m3u 是 subscribe.txt 的下游产物，
+#       再聚合一次属于重复数据，故不列入；只保留其它独立仓库作为补充。
+
+# === Guovin/iptv-api（yyqyu 的上游，gd 分支成品，补充）===
+https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/result.m3u
+
+# === HerbertHe/iptv-sources（多源聚合，standalone 成品）===
+https://m3u.ibert.me/
+
+# === akiralereal/iptv / wz1st/go-iptv 是"自建系统"，没有公开成品 m3u。
+#     若你自己部署了，把它的 /interface.m3u 地址加到 subscribe.txt 或本文件即可。
+# http://192.168.5.x:1905/interface.m3u
+# http://192.168.5.x:8090/iptv.m3u

@@ -1,0 +1,7 @@
+# 在线更新配置
+# use_mirror: 直连失败时是否自动尝试镜像加速（gh-proxy.com 等）——0=否(默认) 1=是
+# proxy_url:  自定义代理地址（http:// 或 socks5://），留空不使用
+# 两项均需用户显式开启，默认全部直连
+config main
+	option use_mirror '0'
+	option proxy_url ''

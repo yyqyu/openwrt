@@ -1,0 +1,19 @@
+#!/bin/sh
+# 首次启动设置默认主题为 liquid，并设定时区
+uci -q set luci.main.mediaurlbase='/luci-static/liquid'
+uci -q set luci.main.lang='zh_cn'
+uci -q commit luci
+
+# 去掉官方 bootstrap 系列主题（bootstrap / bootstrap dark / bootstrap light），
+# 让「系统 → 主题」下拉里只保留 liquid。
+# 本文件名为 98-*，在官方 30_luci-theme-bootstrap 之后执行，可安全删除这三个注册项。
+for t in Bootstrap BootstrapDark BootstrapLight; do
+    uci -q delete "luci.themes.$t"
+done
+uci -q commit luci
+
+uci -q set system.@system[0].timezone='CST-8'
+uci -q set system.@system[0].zonename='Asia/Shanghai'
+uci -q commit system
+
+exit 0

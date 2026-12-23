@@ -1,0 +1,65 @@
+<%+header%>
+<div class="cbi-map">
+	<h2 name="content"><%:在线更新固件%></h2>
+	<div class="cbi-section">
+		<table class="cbi-section-table">
+			<tr><td width="35%"><%:当前固件版本%></td><td><strong><%=cur%></strong></td></tr>
+			<tr><td><%:更新源仓库%></td><td><code><%=repo%></code></td></tr>
+			<tr><td><%:更新状态%></td><td><% if updating then %><span class="label warning"><%:正在更新中，请勿断电%></span><% else %><span class="label success"><%:空闲%></span><% end %></td></tr>
+		</table>
+	</div>
+	<div class="cbi-section">
+		<h3><%:下载方式（默认全部直连）%></h3>
+		<p><label><input type="checkbox" id="use-mirror"> <%:直连失败时自动尝试镜像加速（gh-proxy.com / gh.llkk.cc）%></label></p>
+		<p>
+			<label for="proxy-url"><%:自定义代理地址%></label>
+			<input type="text" id="proxy-url" style="width:320px" placeholder="http://192.168.5.1:7890">
+			<span style="color:#888;"><%:（http:// 或 socks5://，留空不使用）%></span>
+		</p>
+		<p><button class="btn" id="btn-save-set"><%:保存设置%></button> <span id="set-msg" style="color:#070;"></span></p>
+	</div>
+	<div class="cbi-section">
+		<p><button class="btn" id="btn-check"><%:检查新版本%></button></p>
+		<pre id="check-out" style="white-space:pre-wrap;font-size:12px;"></pre>
+		<% if not updating then %>
+		<p><button class="btn btn-danger" id="btn-update"><%:立即更新（保留配置）%></button></p>
+		<% end %>
+		<p id="update-msg" style="color:#c00;"></p>
+	</div>
+</div>
+<script type="text/javascript">
+(function(){
+	var base = '<%=luci.dispatcher.build_url("admin/system/openwrt-update")%>';
+	document.getElementById('btn-check').onclick = function(){
+		var o = document.getElementById('check-out'); o.textContent = '检查中...';
+		fetch(base + '/check').then(function(r){return r.text()}).then(function(t){o.textContent = t});
+	};
+	var u = document.getElementById('btn-update');
+	if (u) u.onclick = function(){
+		if (!confirm('确定从 GitHub Releases 下载最新固件并升级？将保留当前配置，升级过程中请勿断电。')) return;
+		var m = document.getElementById('update-msg'); m.textContent = '已启动，页面稍后可能断开，请等待设备重启后重新登录。';
+		fetch(base + '/do').then(function(r){return r.json()}).catch(function(){});
+	};
+	// ---- 下载方式设置：加载 + 保存（POST 带 token）----
+	var token = '<%=luci.dispatcher.context.authtoken%>';
+	var cb = document.getElementById('use-mirror'),
+	    pu = document.getElementById('proxy-url'),
+	    sm = document.getElementById('set-msg');
+	fetch(base + '/settings').then(function(r){return r.json()}).then(function(d){
+		if (d && d.ok) { cb.checked = (d.use_mirror === '1'); pu.value = d.proxy_url || ''; }
+	});
+	document.getElementById('btn-save-set').onclick = function(){
+		var body = new URLSearchParams();
+		body.set('token', token);
+		body.set('use_mirror', cb.checked ? '1' : '0');
+		body.set('proxy_url', pu.value);
+		fetch(base + '/settings', {method:'POST', body: body})
+			.then(function(r){return r.json()})
+			.then(function(d){
+				sm.textContent = d.ok ? '已保存' : (d.msg || '保存失败');
+				if (!d.ok) sm.style.color = '#c00';
+			});
+	};
+})();
+</script>
+<%+footer%>

@@ -1,0 +1,56 @@
+#!/bin/sh
+# Cloudflare Tunnel 初始化（首次启动执行一次）。
+#
+# 背景：官方 luci-app-cloudflared 的 init 脚本逻辑是——
+#   - option token 为空 → 走"本地管理隧道"，强制读 /etc/cloudflared/config.yml
+#     和 /etc/cloudflared/cert.pem；两个文件默认都不存在/为空 → 报：
+#       Configuration file /etc/cloudflared/config.yml was empty
+#       Cannot determine default origin certificate path ...
+#   - option token 非空 → 走"远端管理隧道"（Cloudflare 官方推荐），
+#     命令行变成 cloudflared tunnel run --token <TOKEN>，完全不需要 config.yml/cert.pem。
+#
+# 本脚本做两件事：
+#   1) 预置一个安全的默认值：enabled=0、token 为空、清掉旧 config/origincert 路径，
+#      避免开机就因空配置刷错误日志。
+#   2) 放一个 README 到 /etc/cloudflared/，告诉用户怎么在 LuCI 里填 Token。
+# 用户拿到 Token 后，到「VPN → Cloudflare Zero Trust Tunnel」填 Token 并勾选 Enable 即可。
+
+uci -q batch <<-EOF
+	set cloudflared.config.enabled='0'
+	set cloudflared.config.token=''
+	set cloudflared.config.loglevel='info'
+	set cloudflared.config.logfile='/var/log/cloudflared.log'
+	delete cloudflared.config.config
+	delete cloudflared.config.origincert
+	commit cloudflared
+EOF
+
+mkdir -p /etc/cloudflared
+cat > /etc/cloudflared/README.txt <<'EOF'
+Cloudflare Tunnel 配置说明（远端管理隧道 / Token 模式，推荐）
+============================================================
+
+1. 打开 https://one.dash.cloudflare.com → Networks → Tunnels
+   → Create a tunnel → 选 Cloudflared → 命名 → 复制 Token（一长串字符串）。
+2. 在 LuCI：VPN → Cloudflare Zero Trust Tunnel
+   - Enable：勾选
+   - Token：粘贴上面复制的 Token
+   - Config file path / Certificate of Origin：留空（不要填！）
+3. 保存并应用。此时启动命令是：
+     cloudflared tunnel --no-autoupdate run --token <你的Token>
+   不需要 config.yml，也不需要 cert.pem。
+4. 回到 Cloudflare 控制台给这条 tunnel 配 Public Hostname：
+   Service 填 HTTP + 旁路由 IP:端口（如 192.168.5.201:80）。
+
+常见报错
+--------
+"Configuration file /etc/cloudflared/config.yml was empty"
+"Cannot determine default origin certificate path ... cert.pem"
+  → 原因：Token 为空却勾选了 Enable，init 脚本退回本地管理模式去找
+    config.yml / cert.pem。解决：填 Token，并清空 Config file path / Certificate。
+
+本地管理模式（不推荐，旁路由用不上）才需要 config.yml + cert.pem，
+需要先在路由器上跑 `cloudflared tunnel login` 生成证书，步骤繁琐，别和 Token 模式混用。
+EOF
+
+exit 0

@@ -1,0 +1,91 @@
+<%+header%>
+<div class="cbi-map">
+	<h2 name="content"><%:IPTV 配置编辑%></h2>
+
+	<div class="cbi-section">
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:选择配置文件%></label>
+			<select class="cbi-input-select" id="cfg-file">
+				<% for _, f in ipairs(files) do %>
+					<option value="<%=f.key%>"><%=f.file%></option>
+				<% end %>
+			</select>
+			<div class="cbi-value-description">
+				<% for _, f in ipairs(files) do %>
+					<div data-key="<%=f.key%>" style="display:none;"><%=f.desc%></div>
+				<% end %>
+			</div>
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:内容%></label>
+			<textarea class="cbi-input-textarea" id="cfg-content" rows="26" spellcheck="false"
+				style="width:100%;font-family:monospace;font-size:12px;line-height:1.45;"></textarea>
+			<div class="cbi-value-description">
+				<%:直接编辑文本内容，保存后下次运行更新即生效。保存会在同目录留下 .bak 备份。%>
+			</div>
+		</div>
+		<p>
+			<button class="btn" id="btn-load"><%:重新载入%></button>
+			<button class="btn btn-action" id="btn-save"><%:保存%></button>
+			<span id="cfg-msg" style="margin-left:8px;"></span>
+		</p>
+	</div>
+
+	<div class="cbi-section">
+		<h3><%:提示%></h3>
+		<ul class="cbi-value">
+			<li><%:subscribe.txt 是主源，每行一个地址；# 开头的行会被忽略%></li>
+			<li><%:demo.txt 的别名用竖线分隔，第一个是标准名，其余是别名%></li>
+			<li><%:blacklist.txt 由程序自动维护，手工补充的条目若确实不通，下次运行仍会被保留%></li>
+			<li><%:修改后建议到「IPTV 直播源管理」页点一次「立即更新」验证%></li>
+		</ul>
+	</div>
+</div>
+<script type="text/javascript">
+(function(){
+	var sel   = document.getElementById('cfg-file');
+	var area  = document.getElementById('cfg-content');
+	var msg   = document.getElementById('cfg-msg');
+	var base  = '<%=luci.dispatcher.build_url("admin/services/iptv")%>';
+	var token = '<%=token%>';
+
+	function desc(){
+		var d = document.querySelector('.cbi-value-description div[data-key="' + sel.value + '"]');
+		var holder = document.querySelectorAll('.cbi-value-description');
+		for (var i = 0; i < holder.length; i++) {
+			var dd = holder[i].querySelector('div[data-key]');
+			if (dd) dd.style.display = (dd.getAttribute('data-key') === sel.value) ? '' : 'none';
+		}
+	}
+
+	function load(){
+		msg.textContent = '载入中…';
+		fetch(base + '/load?file=' + encodeURIComponent(sel.value))
+			.then(function(r){ return r.text(); })
+			.then(function(t){ area.value = t; msg.textContent = ''; })
+			.catch(function(){ msg.textContent = '载入失败'; });
+	}
+
+	sel.onchange = function(){ desc(); load(); };
+	document.getElementById('btn-load').onclick = load;
+
+	document.getElementById('btn-save').onclick = function(){
+		if (!confirm('确定保存 ' + sel.options[sel.selectedIndex].text + '？')) return;
+		var body = new URLSearchParams();
+		body.append('token', token);
+		body.append('file', sel.value);
+		body.append('content', area.value);
+		fetch(base + '/save', { method:'POST', body:body, headers:{'Content-Type':'application/x-www-form-urlencoded'} })
+			.then(function(r){
+				if (!r.ok) throw new Error('http ' + r.status);
+				return r.json();
+			})
+			.then(function(){ msg.style.color = '#0a0'; msg.textContent = '已保存'; })
+			.catch(function(e){ msg.style.color = '#c00'; msg.textContent = '保存失败：' + e.message; });
+	};
+
+	desc();
+	load();
+})();
+</script>
+<%+footer%>

@@ -1,0 +1,22 @@
+#!/bin/sh
+# IPTV 首次启动初始化（执行后 uci-defaults 会自动删除本文件）
+# 程序与默认配置已随固件内置在 /opt/iptv；这里只建运行时目录 + 定时任务。
+
+ROOT="/opt/iptv"
+WWW="/www/iptv"
+CRON="/etc/crontabs/root"
+
+mkdir -p "$WWW" \
+         "$ROOT/htpc/iptv/live/ipv4" "$ROOT/htpc/iptv/live/ipv6" \
+         "$ROOT/htpc/iptv/tmp/fofa" "$ROOT/tmp"
+
+mkdir -p /etc/crontabs
+touch "$CRON"
+if ! grep -q 'run-iptv.sh' "$CRON" 2>/dev/null; then
+    # 对齐你仓库 Actions 的 0/6/12 UTC，本地时间每天 6/12/18 点
+    echo "0 6,12,18 * * * /bin/sh /opt/iptv/run-iptv.sh # iptv-update" >> "$CRON"
+fi
+/etc/init.d/cron enable  >/dev/null 2>&1
+/etc/init.d/cron restart >/dev/null 2>&1
+
+exit 0

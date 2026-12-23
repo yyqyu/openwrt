@@ -1,0 +1,9 @@
+<%+header%>
+<div class="cbi-map">
+	<h2 name="content"><%:IPTV 运行日志%></h2>
+	<div class="cbi-section">
+		<h3><%:最近 200 行%></h3>
+		<pre style="white-space:pre-wrap;font-size:12px;max-height:70vh;overflow:auto;"><% if log ~= "" then %><%=log%><% else %><%:暂无日志。请先运行一次更新。%><% end %></pre>
+	</div>
+</div>
+<%+footer%>

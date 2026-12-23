@@ -1,0 +1,104 @@
+<%+header%>
+<div class="cbi-map">
+	<h2 name="content"><%:IPTV 直播源管理%></h2>
+
+	<% if not st.installed then %>
+	<div class="cbi-section">
+		<p class="cbi-value"><span class="label warning"><%:未检测到 IPTV 程序%></span>
+		<%:请确认固件是否包含 files/opt/iptv，或检查 /opt/iptv/run-iptv.sh%></p>
+	</div>
+	<% end %>
+
+	<div class="cbi-section">
+		<h3><%:运行状态%></h3>
+		<table class="cbi-section-table">
+			<tr>
+				<td width="35%"><%:当前状态%></td>
+				<td>
+					<% if st.running then %>
+						<span class="label warning"><%:正在更新（逐频道测速，可能较慢）%></span>
+					<% else %>
+						<span class="label success"><%:空闲%></span>
+					<% end %>
+				</td>
+			</tr>
+			<tr><td><%:上次运行时间%></td><td><code><%=st.last_run ~= "" and st.last_run or "尚无记录"%></code></td></tr>
+			<tr>
+				<td><%:定时更新%></td>
+				<td>
+					<% if st.cron then %>
+						<span class="label success"><%:已启用（每天 6/12/18 点）%></span>
+					<% else %>
+						<span class="label warning"><%:未启用%></span>
+					<% end %>
+				</td>
+			</tr>
+			<tr>
+				<td><%:无代理直连检测%></td>
+				<td>
+					<% if st.bypass then %>
+						<span class="label success"><%:已生效%></span>
+					<% else %>
+						<span class="label notice"><%:未生效（运行一次更新后会重设）%></span>
+					<% end %>
+				</td>
+			</tr>
+			<tr><td><%:订阅地址%></td><td><code>http://<%=st.ip%>/iptv/iptv.m3u</code></td></tr>
+		</table>
+	</div>
+
+	<div class="cbi-section">
+		<h3><%:结果文件%></h3>
+		<table class="cbi-section-table">
+			<tr>
+				<td width="35%"><%:主订阅%></td>
+				<td>
+					<% if st.m3u_count > 0 then %>
+						<strong><%=st.m3u_count%></strong> <%:个频道%> · <%=st.m3u_size%> <%:字节%>
+						<% if st.m3u_time ~= "" then %> · <%=st.m3u_time%><% end %>
+					<% else %>
+						<span class="label warning"><%:尚无结果，请先运行一次更新%></span>
+					<% end %>
+				</td>
+			</tr>
+			<% for _, r in ipairs(st.results) do %>
+				<tr><td><code><%=r.name%></code></td><td><%=r.desc%></td></tr>
+			<% end %>
+		</table>
+		<p>
+			<button class="btn" id="btn-run"><%:立即更新%></button>
+			<span id="run-msg" style="color:#c00;margin-left:8px;"></span>
+		</p>
+	</div>
+
+	<div class="cbi-section">
+		<h3><%:说明%></h3>
+		<ul class="cbi-value">
+			<li><%:检测在无代理环境下直连进行，不会走本机 Passwall，避免测到代理出口的假速度%></li>
+			<li><%:检测逐个频道地址单独测速，耗时较长属正常现象%></li>
+			<li><%:源列表、频道别名等可在「配置编辑」页在线修改%></li>
+		</ul>
+	</div>
+</div>
+<script type="text/javascript">
+(function(){
+	var btn = document.getElementById('btn-run');
+	if (!btn) return;
+	var base = '<%=luci.dispatcher.build_url("admin/services/iptv")%>';
+	var token = '<%=token%>';
+	btn.onclick = function(){
+		if (!confirm('确定立即运行一次 IPTV 更新？逐频道测速可能需要较长时间。')) return;
+		var m = document.getElementById('run-msg');
+		m.textContent = '已启动，页面不会自动刷新…';
+		btn.disabled = true;
+		var body = new URLSearchParams();
+		body.append('token', token);
+		fetch(base + '/run', { method:'POST', body:body, headers:{'Content-Type':'application/x-www-form-urlencoded'} })
+			.then(function(r){ return r.json(); })
+			.then(function(j){ m.textContent = j.msg || ''; })
+			.catch(function(){ m.textContent = '请求失败'; })
+			.finally(function(){ btn.disabled = false; });
+	};
+})();
+</script>
+<%+footer%>

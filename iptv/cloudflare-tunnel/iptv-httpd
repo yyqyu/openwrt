@@ -1,0 +1,28 @@
+#!/bin/sh /etc/rc.common
+# 独立静态服务器：只把 /www/iptv 目录通过 127.0.0.1:8080 提供出去，
+# 供 Cloudflare Tunnel 回连。不复用 80（LuCI），避免管理界面被暴露到公网。
+START=95
+
+IPTV_DIR="/www/iptv"
+PORT="8080"
+PID="/var/run/iptv-httpd.pid"
+
+start() {
+    mkdir -p "$IPTV_DIR"
+    # busybox httpd：-f 前台（这里丢后台）、-p 端口、-h 根目录、-l 只绑回环
+    if pgrep -f "httpd.*-p $PORT" >/dev/null 2>&1; then
+        echo "iptv-httpd 已在运行"
+        return 0
+    fi
+    nohup httpd -f -p "$PORT" -h "$IPTV_DIR" -l 127.0.0.1 >/dev/null 2>&1 &
+    echo $! > "$PID"
+    echo "iptv-httpd 已启动：http://127.0.0.1:$PORT/  -> $IPTV_DIR"
+}
+
+stop() {
+    kill "$(cat "$PID" 2>/dev/null)" 2>/dev/null || pkill -f "httpd.*-p $PORT" 2>/dev/null || true
+    rm -f "$PID"
+    echo "iptv-httpd 已停止"
+}
+
+restart() { stop; sleep 1; start; }
