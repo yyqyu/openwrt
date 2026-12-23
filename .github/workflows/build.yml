@@ -59,6 +59,7 @@ jobs:
           PACKAGES_LIST="luci luci-compat luci-ssl-openssl luci-i18n-base-zh-cn \
           luci-app-package-manager \
           luci-app-passwall2 luci-i18n-passwall2-zh-cn \
+          xray-core sing-box chinadns-ng \
           luci-app-pushbot luci-i18n-pushbot-zh-cn \
           nikki luci-app-nikki luci-i18n-nikki-zh-cn \
           luci-i18n-openlist-zh-cn \
@@ -357,7 +358,7 @@ jobs:
             产物：
             - `*-combined.img.gz`：VM / 物理机刷机（Legacy BIOS）
             - `*-combined-efi.img.gz`：VM / 物理机刷机（UEFI）
-            - `*-lxc-*.tar.gz`：PVE LXC 容器 rootfs 模板，配合 pve/install-openwrt-lxc.sh 直接创建容器
+            - `*-lxc-*.tar.gz`：PVE LXC 容器 rootfs 模板，配合 pve/install-openwrt.sh 直接创建容器
 
             刷机后用 `sha256sum -c sha256sums` 校验。
             在线更新：LuCI「系统 → 在线更新」或 SSH 执行 `openwrt-update`（镜像加速需在页面勾选开启）。
