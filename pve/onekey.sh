@@ -5,8 +5,12 @@
 #     curl -fsSL https://raw.githubusercontent.com/yyqyu/openwrt/main/pve/onekey.sh -o /root/onekey.sh && bash /root/onekey.sh
 #   或单管道（本脚本会把 stdin 交还终端，提问不会被吞）：
 #     curl -fsSL https://raw.githubusercontent.com/yyqyu/openwrt/main/pve/onekey.sh | bash
-#   国内直连失败需镜像时（gh-proxy 显式 opt-in）：
-#     curl -fsSL ... | MIRROR=1 bash
+#   国内直连 raw.githubusercontent.com 失败时（显式 opt-in 镜像入口）：
+#     curl -fsSL https://cdn.jsdelivr.net/gh/yyqyu/openwrt@main/pve/onekey.sh | MIRROR=1 bash
+#   或：
+#     curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/yyqyu/openwrt/main/pve/onekey.sh | MIRROR=1 bash
+#   （注意：MIRROR=1 只作用于本脚本之后的下载；第一条 curl 本身若被重置，
+#     必须把入口 URL 也换成上面的镜像地址）
 #   非交互示例（环境变量直接传给 onekey.sh，会透传给安装脚本）：
 #     curl -fsSL .../pve/onekey.sh -o /root/onekey.sh
 #     MODE=vm ID=210 CORES=4 MEMORY=768 DISK=8 BYPASS=1 bash /root/onekey.sh
@@ -36,10 +40,11 @@ ok=0
 if download "$RAW" "$DEST"; then
   ok=1
 elif [ "$MIRROR" = "1" ]; then
-  echo "  直连失败，按 MIRROR=1 尝试 gh-proxy 镜像链..."
-  for prefix in "https://gh-proxy.com/" "https://gh.llkk.cc/" "https://gh-proxy.net/"; do
-    echo "  尝试：${prefix}"
-    if download "${prefix}${RAW}" "$DEST"; then
+  echo "  直连失败，按 MIRROR=1 尝试镜像链..."
+  CDN="https://cdn.jsdelivr.net/gh/${REPO}@${BRANCH}/pve/install-openwrt.sh"
+  for src in "$CDN" "https://gh-proxy.com/${RAW}" "https://gh.llkk.cc/${RAW}" "https://gh-proxy.net/${RAW}"; do
+    echo "  尝试：$(printf '%s' "$src" | cut -d/ -f1-3)"
+    if download "$src" "$DEST"; then
       ok=1
       break
     fi
