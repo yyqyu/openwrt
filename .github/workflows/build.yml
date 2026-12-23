@@ -61,13 +61,13 @@ jobs:
           luci-app-passwall2 luci-i18n-passwall2-zh-cn \
           luci-app-pushbot luci-i18n-pushbot-zh-cn \
           nikki luci-app-nikki luci-i18n-nikki-zh-cn \
-          luci-i18n-openlist-zh-cn luci-i18n-adguardhome-zh-cn \
+          luci-i18n-openlist-zh-cn \
           luci-i18n-cloudflared-zh-cn luci-i18n-frpc-zh-cn \
           luci-app-openlist luci-app-adguardhome luci-app-cloudflared \
           luci-app-frpc \
           uhttpd uhttpd-mod-ubus uhttpd-mod-ucode \
           adguardhome cloudflared frpc \
-          curl jq htop vim-tiny tzdata ca-certificates \
+          curl jq htop vim zoneinfo-core zoneinfo-asia ca-certificates \
           python3 python3-requests python3-urllib3 ffmpeg \
           nftables iptables iptables-mod-extra"
           # 压成单行空格分隔
@@ -189,7 +189,19 @@ jobs:
           cp scripts/apk-keys/nikki-public-key.pem "$IBROOT/keys/nikki.pem"
           NIKKI_FEED="https://nikkinikki.pages.dev/openwrt-25.12/x86_64/nikki/packages.adb"
           grep -q nikkinikki "$IBROOT/repositories" || echo "$NIKKI_FEED" >> "$IBROOT/repositories"
-          echo "IB packages/：$(ls "$IBROOT/packages/"*.apk | wc -l) 个 apk"
+          # ---- 预生成本地索引 ----
+          # IB 内部的 mkndx 会带上 --root 等安装期全局参数而静默失败（Makefile
+          # L226-228 有 >/dev/null || true），导致 packages/ 里注入的 apk 全部
+          # 不可见（world 报 no such package）。这里用与 packages.yml 相同的
+          # 纯净 mkndx 命令预生成索引；Makefile 检测到索引比 apk 新会跳过重建。
+          APK=$(ls "$IBROOT"/staging_dir/host/bin/apk)
+          ( cd "$IBROOT/packages" && "$APK" mkndx \
+              --keys-dir "$IBROOT/keys" \
+              --sign "$GITHUB_WORKSPACE/scripts/apk-keys/private-key.pem" \
+              --allow-untrusted \
+              --output packages.adb ./*.apk )
+          [ -f "$IBROOT/packages/packages.adb" ] || { echo "::error::本地索引预生成失败"; exit 1; }
+          echo "IB packages/：$(ls "$IBROOT/packages/"*.apk | wc -l) 个 apk，索引 $(du -h "$IBROOT/packages/packages.adb" | cut -f1)"
           echo "IB keys/：$(ls "$IBROOT/keys/")"
           echo "IB repositories："; cat "$IBROOT/repositories"
 
