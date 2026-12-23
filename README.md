@@ -45,8 +45,8 @@
         ├── bin/openwrt-update      # 在线更新脚本（代理/镜像 opt-in；构建时 chmod 755）
         └── lib/lua/luci/...        # LuCI 页面（系统→在线更新、服务→IPTV）
 ├── pve/
-│   ├── install-openwrt-pve.sh      # VM 安装（local 存储）
-│   └── install-openwrt-lxc.sh      # LXC 安装（优先用 Release 现成模板；镜像加速交互询问）
+│   ├── onekey.sh                   # 一键入口：在线下载 install-openwrt.sh 并直接执行
+│   └── install-openwrt.sh          # VM / LXC 统一安装工具（交互四步，含旁路由预配置）
 └── iptv/                           # 独立 IPTV 工程（详见 iptv/README.md）
     ├── web-iptv/                   # ★ 现用方案：基于你 yyqyu/web 的 main.py（改造版）
     ├── iptv-aggregator.sh          # （旧）shell 聚合器，已被 web-iptv 取代
@@ -261,39 +261,40 @@ Release 里有两个镜像，**都能用**，只要引导模式配对：
 | `...squashfs-combined.img.gz` | MBR / 传统 BIOS | SeaBIOS（PVE 默认，推荐，最省事） |
 | `...squashfs-combined-efi.img.gz` | GPT / UEFI | OVMF + EFI 磁盘 |
 
-功能完全相同，旁路由用途无任何区别。用一键脚本：
+### 统一安装工具（VM / LXC 二合一）
 
-```sh
-# 传到 PVE 的 /root，root 下执行
-bash install-openwrt-pve.sh        # 脚本在 pve/ 目录，默认 legacy(SeaBIOS)
+**一键在线安装（PVE 宿主机 root 下执行，推荐）**：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yyqyu/openwrt/main/pve/onekey.sh | bash
 ```
 
-脚本做的事：改顶部变量（`BOOT_MODE`、`VMID`、`STORAGE`、`BRIDGE`、`TAG`）→ 下载固件并核对 SHA256 → 解压 → 创建 VM（自动配 SeaBIOS 或 OVMF）→ `qm importdisk` 导入并转 qcow2 → 挂为启动盘 → 扩容到 2G → 打印后续步骤。
+也可以分两步（等价，便于留存脚本）：
 
-关键变量：`STORAGE` 用 `pvesm status` 查（**已按你的环境设为 `local`**）；`BRIDGE` 是接主路由 LAN 的网桥（常见 `vmbr0`）。网卡用 virtio，启动后对应 `eth0`。
+```bash
+curl -fsSL https://raw.githubusercontent.com/yyqyu/openwrt/main/pve/install-openwrt.sh -o /root/install-openwrt.sh
+bash /root/install-openwrt.sh
+```
 
-> ⚠️ PVE 的 `local` 是 dir 存储，默认内容类型只有 `backup,iso,vztmpl,snippets`，**不含磁盘映像**。脚本已内置预检，若未开启会打印提示并退出：到「数据中心 → 存储 → local → 编辑 → 内容」勾选「Disk image」（VM）或「Container root directory」（LXC），保存后重跑即可。
+> 单管道方式由 `onekey.sh` 把 stdin 交还终端，四步交互提问不会被吞。国内 GitHub 直连失败时显式 opt-in 镜像：`curl -fsSL .../pve/onekey.sh | MIRROR=1 bash`（镜像链同时用于下载脚本与固件资产）。非交互示例：`MODE=vm ID=210 CORES=4 MEMORY=768 DISK=8 BYPASS=1 bash /root/onekey.sh`。
 
-启动确认：`qm start <VMID>` 后 `qm terminal <VMID>` 看串口，出现 openwrt 登录提示即成功（Ctrl+O 退出）。重编后的固件默认 LAN IP 是 `192.168.5.<VMID>`（VMID=201 即 `192.168.5.201`）、网关 `192.168.5.1`；与你的主路由网段不同就按第 3 节改。⚠️ 当前已编译的旧固件仍是 `192.168.2.2`，新 IP 要重编后才生效。
+交互四步：
 
-> 换引导模式重来：`qm destroy <VMID> --purge`，把 `BOOT_MODE` 改成 `efi` 或 `legacy` 再跑一次。启动失败先查 `qm config <VMID> | grep bios` 是否与镜像匹配。
+1. **选 VM 还是 LXC**（VM 默认 legacy/SeaBIOS；`BOOT_MODE=efi` 可切 OVMF + GPT 镜像）
+2. **输入 ID**（100-999999，PVE 中 VM 与 CT 共用 ID 命名空间；被占用会提示重输）
+3. **自定义核心数 / 内存（MB）/ 硬盘容量（GB）**（默认 2 核 / 372 MB / 2 GB）
+4. **是否默认设置为软路由**（旁路由网络预配置）：
+   - 选 **是**：静态 LAN IP `192.168.5.<ID>`、网关/DNS `192.168.5.1`、关 DHCP。LXC 直写 `/etc/config/network`；VM 离线重打包 squashfs 里的 `99-bypass-router`（ID=201 且网关为默认值时无需重打包，不依赖 squashfs-tools）。
+   - 选 **否**：保持 OpenWrt 出厂默认 `192.168.1.1` + DHCP 开。
 
-### LXC 容器（可选轻量方案）
+脚本自动探测最新固件 Release（跳过滚动包仓库 `packages`）、从资产清单匹配镜像/LXC 模板、SHA256 校验、预检存储内容类型，随后创建并启动实例。非交互可在环境变量中指定：`MODE=vm|lxc ID=201 CORES=2 MEMORY=372 DISK=2 BYPASS=1|0`，另可覆盖 `REPO TAG STORAGE BRIDGE GATEWAY BOOT_MODE MIRROR`。
 
-`pve/install-openwrt-lxc.sh` 不需要重新编译。先在 PVE 确认 `local` 已勾选「Container root directory」，传脚本到 `/root` 后执行 `bash install-openwrt-lxc.sh`。**执行时会交互询问容器 ID**（回车用默认 210，VM 201 不冲突）；已占用的 ID 会提示重输，不会自动换号。非交互场景可用 `CTID=212 bash install-openwrt-lxc.sh` 指定。LAN IP 始终是 `192.168.5.<CTID>`。
+> `STORAGE` 默认 `local`，需按内容类型勾选「Disk image」（VM）或「Container root directory」（LXC）；脚本已内置预检与命令行开启提示。`BRIDGE` 默认 `vmbr0`，网卡 virtio（VM）/ veth（LXC）。
 
-**⭐ 2026-12-22 起，Release 直接产出 LXC rootfs 模板**（`*-lxc-*.tar.gz`，云端已解好 squashfs）。脚本自动从 Release 的 assets 里探测该模板 → 下载 → SHA256 校验 → 按 CTID 替换 IP/网关占位符 → `pct create`。**PVE 端不再需要装 `squashfs-tools`、不再下载大 img、不再本地 unsquashfs**（那是最易失败的环节）。只有 Release 里没有 LXC 模板时（如旧 tag）才回退到老路径：下载 `combined.img.gz` → 本地解 squashfs（此时需 `apt install -y squashfs-tools`）。脚本会映射 `/dev/net/tun` 供 Passwall TUN 模式使用。要强制用新版，用 `TAG=<新tag> bash install-openwrt-lxc.sh`；要指定模板名用 `LXC_TPL_NAME=openwrt-25.12-x86_64-lxc-xxx.tar.gz bash install-openwrt-lxc.sh`。
+> 🌏 **国内 GitHub Release 下载失败**：默认仅直连；显式设 `MIRROR=1` 才允许直连失败后自动尝试 gh-proxy 镜像链（DNS 异常时临时追加公共 DNS）。全部失败时，在本机浏览器下载对应资产传到 `/root/openwrt-install/`，脚本会自动复用并校验 SHA256。
 
-> 🌏 **国内 GitHub Release 下载失败**（`Read error (The TLS connection was non-properly terminated.)` / 解析到 `20.x.x.x` 等异常 IP）：这是链路阻断或 DNS 污染，不是固件问题。脚本已内置自动回退：直连 → `gh-proxy.com` → `ghproxy.net` → `ghfast.top`（单源 15s 超时）， bump 过的 `sha256sums` 也会走 `gh-proxy.com`。实测 `gh-proxy.com` 可用。若全部失败，最稳的办法是在本机浏览器下载好 `openwrt-x86-64-generic-squashfs-combined.img.gz` 传到 `/root`，脚本会自动复用；也可在 PVE 的 `/etc/hosts` 里把 `github.com` 指向近期可用 IP（如 `140.82.114.3`，IP 会变，参考 `maxiaof/github-hosts` 每日更新），但 hosts 方案对 TLS 阻断常常无效。下载后务必确认 `sha256sums` 校验通过。
+> LXC 共享宿主内核，**不能 sysupgrade**，容器内软件更新用 `apk update && apk upgrade`（25.12 已用 apk 取代 opkg）；VM 保留在线更新能力。LXC 模板由云端 `scripts/lxc-network-config.py` 预置旁路由配置并移除 `99-bypass-router`，启动即最终配置；回退路径（Release 无 LXC 模板时解 `combined.img.gz`）同样直写配置。
 
-注意：LXC 共享宿主内核，**不能 sysupgrade**，容器内软件更新用 `apk update && apk upgrade`（25.12 已用 apk 取代 opkg）；VM 保留原来的在线更新能力。
-
-> **⭐ 2026-12-22 旁路由配置改为直接写进 LXC 模板**：原来靠 `/etc/uci-defaults/99-lxc-eth0` 在容器**首次启动**时改网络配置，有三个问题——首次启动才生效（IP 要等一轮 boot）、会和固件自带的 `99-bypass-router`（VM 用的 `192.168.5.201`）抢顺序、快照恢复后 uci-defaults 可能已被清掉导致改不动。现在改为在云端生成 LXC 模板时就用 `scripts/lxc-network-config.py` 把最终配置写进 `/etc/config/network`（LAN 静态 `192.168.5.__CTID__`、网关 `__GATEWAY__`、DNS 同网关、`device eth0`）和 `/etc/config/dhcp`（`option ignore '1'` 关 DHCP），并**移除** `99-bypass-router` / `99-lxc-eth0` 两个 uci-defaults。PVE 端脚本只需按实际 CTID 替换占位符。**容器一启动就是正确配置，不再依赖首次启动脚本。**
-> 回退路径（Release 里没有 LXC 模板时下载 `combined.img.gz` 本地解包）同样直写配置，脚本自包含、不依赖外部 python 文件。
-
-> **⚠️ 排错：`create_inode: could not create character device /tmp/lxc-root/dev/console, because you're not superuser!`**
-> 这是 **GitHub Actions runner 权限问题，不是固件问题**：runner 是普通用户，`unsquashfs` 恢复 rootfs 里的 `/dev/console` 等设备节点需要 `mknod` 权限，建不出来就以 exit 2 结束，在 `set -euo pipefail` 下直接让"收集固件"步骤失败。已修复：workflow 改用 `sudo unsquashfs`（runner 自带免密 sudo）解包，解完 `chown` 回当前用户以便后续 python 改配置；并顺手剥掉模板里的设备节点（LXC 运行时挂 devtmpfs，这些节点无用），打包时用 `tar --owner=0 --group=0 --numeric-owner` 规范属主。PVE 端解包也加了兜底：解完删一次设备节点，旧模板也不会因 `mknod` 失败。
-> VM 不受影响：`99-bypass-router` 仍然保留在固件里，VM 刷机后照旧拿到 `192.168.5.201`。
 
 ---
 
