@@ -56,7 +56,8 @@ jobs:
       - name: 定义 PACKAGES 列表
         id: pkgs
         run: |
-          PACKAGES_LIST="luci luci-compat luci-ssl-openssl luci-i18n-base-zh-cn \
+          PACKAGES_LIST="-dnsmasq dnsmasq-full \
+          luci luci-compat luci-ssl-openssl luci-i18n-base-zh-cn \
           luci-app-package-manager \
           luci-app-passwall2 luci-i18n-passwall2-zh-cn \
           xray-core sing-box chinadns-ng \
