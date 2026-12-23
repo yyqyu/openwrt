@@ -207,8 +207,9 @@ jobs:
           echo "IB repositories："; cat "$IBROOT/repositories"
 
       # ---- liquid 主题：构建时从 kenzok8 拉源码（纯静态文件，无需编译）----
-      # 直接拷进 files/ 覆盖层：htdocs→/www、root→/、ucode→/usr/share/ucode。
-      # 主题作者的 99-zed-apk-key-uci-defaults（其私有 apk 源公钥）不拷贝。
+          # 直接拷进 files/ 覆盖层：htdocs→/www、root→/、ucode/template→
+          # /usr/share/ucode/luci/template（LuCI 25.12 runtime.uc 的 template_directory）。
+          # 主题作者的 99-zed-apk-key-uci-defaults（其私有 apk 源公钥）不拷贝。
       - name: vendor liquid 主题
         run: |
           set -euo pipefail
@@ -221,10 +222,11 @@ jobs:
           mkdir -p "$W/www" "$W/usr/share" "$W/etc/uci-defaults"
           cp -R "$T/htdocs/." "$W/www/"
           cp -R "$T/root/usr/share/." "$W/usr/share/"
-          cp -R "$T/ucode/template" "$W/usr/share/ucode/"
+          mkdir -p "$W/usr/share/ucode/luci"
+          cp -R "$T/ucode/template" "$W/usr/share/ucode/luci/"
           cp "$T/root/etc/uci-defaults/30_luci-theme-liquid" "$W/etc/uci-defaults/"
           chmod 755 "$W/etc/uci-defaults/30_luci-theme-liquid"
-          echo "liquid 主题：$(find "$W/www/luci-static/liquid" "$W/usr/share/ucode/template/themes/liquid" -type f | wc -l) 个文件"
+          echo "liquid 主题：$(find "$W/www/luci-static/liquid" "$W/usr/share/ucode/luci/template/themes/liquid" -type f | wc -l) 个文件"
 
       # ---- 准备 files/ 覆盖层：版本号、仓库地址、apk 仓库配置、公钥 ----
       - name: 准备 files 覆盖层
