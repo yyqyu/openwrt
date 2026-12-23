@@ -287,12 +287,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts
-          IBROOT="${IBROOT}"
+          IBROOT=$(ls -d "$PWD"/ib/*/ | head -1)
           FW=$(ls "$IBROOT"bin/targets/x86/64/*squashfs-combined*.img.gz 2>/dev/null | grep -v 'efi' | head -n1)
           FW_EFI=$(ls "$IBROOT"bin/targets/x86/64/*squashfs-combined-efi*.img.gz 2>/dev/null | head -n1)
           [ -n "$FW" ] || { echo "未找到固件镜像"; exit 1; }
           cp "$FW" artifacts/
-          [ -n "$FW_EFI" ] && cp "$FW_EFI" artifacts/
+          [ -n "$FW_EFI" ] && cp "$FW_EFI" artifacts/ || echo "无 EFI 镜像，跳过"
 
           # ---- 直接产出 LXC rootfs 模板（与旧流水线同款逻辑）----
           LXC_TAG="${{ needs.check.outputs.tag }}"
